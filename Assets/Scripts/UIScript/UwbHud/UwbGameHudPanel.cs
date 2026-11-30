@@ -1,6 +1,8 @@
 using System.Collections.Generic;
+using DG.Tweening;
 using LetsPiu.Character;
 using LetsPiu.Character.Uwb;
+using LetsPiu.UIDefine;
 using UnityEngine;
 
 namespace LetsPiu.UI
@@ -12,12 +14,17 @@ namespace LetsPiu.UI
     [DefaultExecutionOrder(100)]
     public class UwbGameHudPanel : AbstractPanel
     {
+        const float ChromeIntroDuration = 0.45f;
+        const float TopIntroSlide = 90f;
+        const float BottomIntroSlide = 140f;
+
         [SerializeField] UwbHudTopBar topBar;
         [SerializeField] RectTransform tagLayer;
         [SerializeField] UwbPlayerTagItem tagTemplate;
         [SerializeField] UwbPlayerCardItem[] redCards;
         [SerializeField] UwbPlayerCardItem[] blueCards;
         [SerializeField] GameObject bottomBar;
+        [SerializeField] float chromeIntroDuration = ChromeIntroDuration;
 
         [Tooltip("标牌底边中点相对人物头顶挂点的偏移（画布单位，向上为正）")]
         [SerializeField] Vector2 tagOffset = new Vector2(0f, 6f);
@@ -52,6 +59,20 @@ namespace LetsPiu.UI
         float m_BlueStepSign = 1f;
         Vector3 m_BaseScale = Vector3.one;
 
+        RectTransform m_TopRoot;
+        RectTransform m_BottomRt;
+        RectTransform m_Bezel;
+        CanvasGroup m_BottomGroup;
+        CanvasGroup m_BezelGroup;
+        Vector2 m_TopRest;
+        Vector2 m_BottomRest;
+        bool m_ChromeRestCaptured;
+        bool m_TopBandAttached;
+        bool m_WasWaiting;
+        bool m_ChromeShown;
+        bool m_IntroPlaying;
+        Sequence m_IntroSeq;
+
         public override void OnOpen(object[] args)
         {
             base.OnOpen(args);
@@ -59,8 +80,13 @@ namespace LetsPiu.UI
             m_ModeLocked = false;
             m_PeakRoster = 0;
             m_SeenRosterEpoch = UwbHudData.RosterLayoutEpoch;
+            m_WasWaiting = UwbHudData.IsPreMatchWait;
+            m_ChromeShown = false;
+            m_IntroPlaying = false;
+            KillChromeIntro();
             EnsureUiCamera();
             CaptureBaselineIfNeeded();
+            EnsureChromeTargets();
             if (tagTemplate != null)
                 tagTemplate.gameObject.SetActive(false);
             Refresh();
@@ -68,12 +94,14 @@ namespace LetsPiu.UI
 
         public override void OnClose()
         {
+            KillChromeIntro();
             ReleaseSync();
             base.OnClose();
         }
 
         protected override void OnDisable()
         {
+            KillChromeIntro();
             ReleaseSync();
             base.OnDisable();
         }
@@ -113,6 +141,9 @@ namespace LetsPiu.UI
 
         void Refresh()
         {
+            bool waiting = UwbHudData.IsPreMatchWait;
+            UpdateMatchChrome(waiting);
+
             if (!BindSync())
                 return;
 
@@ -123,35 +154,323 @@ namespace LetsPiu.UI
             if (UwbHudData.UseMock)
                 UwbHudMock.Apply(m_Players.Values, Time.time - m_OpenTime);
 
-            // 赛前顶栏改由 UwbPreMatchWaitPanel 内同一预制体实例负责；本面板藏顶栏/底栏/标牌
-            bool waiting = UwbHudData.IsPreMatchWait;
-            if (topBar != null)
-            {
-                Transform topRoot = topBar.transform.parent != null
-                                    && topBar.transform.parent.name == "UwbHudTopBarRoot"
-                    ? topBar.transform.parent
-                    : topBar.transform;
-                if (topRoot.gameObject.activeSelf == waiting)
-                    topRoot.gameObject.SetActive(!waiting);
-                if (!waiting)
-                {
-                    // 顶栏必须画在 Frame 之上
-                    topRoot.SetAsLastSibling();
-                    topBar.SetTaskBarVisible(true);
-                    topBar.Refresh();
-                }
-            }
-
-            if (bottomBar != null && bottomBar.activeSelf == waiting)
-                bottomBar.SetActive(!waiting);
-            if (tagLayer != null && tagLayer.gameObject.activeSelf == waiting)
-                tagLayer.gameObject.SetActive(!waiting);
-
             if (!waiting)
             {
                 RefreshCards();
                 RefreshTags();
             }
+        }
+
+        /// <summary>
+        /// 赛前打开：共用本面板顶栏（含 TopBand），只藏底栏/标牌。
+        /// </summary>
+        public static void ApplyPrematchTopChrome()
+        {
+            if (UIModule.S == null)
+                return;
+            var hud = UIModule.S.FindPanel(UIID.UwbGameHudPanel) as UwbGameHudPanel;
+            if (hud != null)
+                hud.ShowPrematchTopChrome();
+        }
+
+        /// <summary>
+        /// 赛前收起开始：顶栏（TopBand+TopBar）先移出再移入，底栏同步移入。
+        /// </summary>
+        public static void NotifyMatchChromeIntro()
+        {
+            if (UIModule.S == null)
+                return;
+            var hud = UIModule.S.FindPanel(UIID.UwbGameHudPanel) as UwbGameHudPanel;
+            if (hud != null)
+                hud.TryPlayChromeIntroAfterPrematch();
+        }
+
+        public static void RefreshPrematchTopBar()
+        {
+            if (UIModule.S == null)
+                return;
+            var hud = UIModule.S.FindPanel(UIID.UwbGameHudPanel) as UwbGameHudPanel;
+            if (hud == null || hud.topBar == null)
+                return;
+            hud.topBar.SetTaskBarVisible(false);
+            hud.topBar.Refresh();
+        }
+
+        void TryPlayChromeIntroAfterPrematch()
+        {
+            if (m_IntroPlaying)
+                return;
+            m_WasWaiting = false;
+            PlayPrematchToMatchChrome();
+        }
+
+        void UpdateMatchChrome(bool waiting)
+        {
+            EnsureChromeTargets();
+
+            if (tagLayer != null && tagLayer.gameObject.activeSelf == waiting)
+                tagLayer.gameObject.SetActive(!waiting);
+
+            if (waiting)
+            {
+                m_WasWaiting = true;
+                if (!m_IntroPlaying)
+                {
+                    KillChromeIntro();
+                    ShowPrematchTopChrome();
+                }
+                return;
+            }
+
+            if (m_WasWaiting)
+            {
+                m_WasWaiting = false;
+                if (!m_IntroPlaying)
+                    PlayPrematchToMatchChrome();
+            }
+            else if (!m_ChromeShown && !m_IntroPlaying)
+            {
+                ShowMatchChromeSnap();
+            }
+
+            if (topBar != null && m_TopRoot != null && m_ChromeShown && !m_IntroPlaying)
+            {
+                m_TopRoot.SetAsLastSibling();
+                topBar.SetTaskBarVisible(true);
+                topBar.Refresh();
+            }
+        }
+
+        void EnsureChromeTargets()
+        {
+            if (topBar != null && m_TopRoot == null)
+            {
+                m_TopRoot = topBar.transform.parent != null
+                            && topBar.transform.parent.name == "UwbHudTopBarRoot"
+                    ? topBar.transform.parent as RectTransform
+                    : topBar.transform as RectTransform;
+            }
+
+            if (bottomBar != null && m_BottomRt == null)
+                m_BottomRt = bottomBar.transform as RectTransform;
+
+            if (m_Bezel == null)
+            {
+                Transform bezel = transform.Find("Frame/Bezel");
+                if (bezel != null)
+                    m_Bezel = bezel as RectTransform;
+            }
+
+            EnsureTopBandUnderTopRoot();
+
+            // 顶栏含比分条嵌套 Canvas/粒子，不能挂 CanvasGroup，否则特效会被裁切或显示不全。
+            StripCanvasGroup(m_TopRoot != null ? m_TopRoot.gameObject : null);
+            if (m_BottomRt != null)
+                m_BottomGroup = EnsureCanvasGroup(m_BottomRt.gameObject);
+            if (m_Bezel != null)
+                m_BezelGroup = EnsureCanvasGroup(m_Bezel.gameObject);
+
+            if (m_ChromeRestCaptured)
+                return;
+
+            if (m_TopRoot != null)
+                m_TopRest = m_TopRoot.anchoredPosition;
+            if (m_BottomRt != null)
+                m_BottomRest = m_BottomRt.anchoredPosition;
+            m_ChromeRestCaptured = true;
+        }
+
+        /// <summary>
+        /// TopBand 是顶栏深色底，应与 TopBarRoot 同进同出；Bezel 仍留在 Frame。
+        /// </summary>
+        void EnsureTopBandUnderTopRoot()
+        {
+            if (m_TopRoot == null || m_TopBandAttached)
+                return;
+
+            Transform frame = transform.Find("Frame");
+            Transform band = frame != null ? frame.Find("TopBand") : null;
+            if (band == null)
+                band = transform.Find("Frame/TopBand");
+            if (band == null)
+                return;
+
+            band.SetParent(m_TopRoot, true);
+            band.SetAsFirstSibling();
+            m_TopBandAttached = true;
+        }
+
+        void ShowPrematchTopChrome()
+        {
+            EnsureChromeTargets();
+            KillChromeIntro();
+            m_ChromeShown = true;
+            m_IntroPlaying = false;
+
+            if (m_TopRoot != null)
+            {
+                m_TopRoot.gameObject.SetActive(true);
+                m_TopRoot.anchoredPosition = m_TopRest;
+                m_TopRoot.SetAsLastSibling();
+                RefreshTopBarSorting();
+            }
+
+            if (topBar != null)
+            {
+                topBar.SetTaskBarVisible(false);
+                topBar.Refresh();
+            }
+
+            if (m_BottomRt != null)
+            {
+                m_BottomRt.anchoredPosition = m_BottomRest;
+                if (m_BottomGroup != null)
+                    m_BottomGroup.alpha = 1f;
+                if (m_BottomRt.gameObject.activeSelf)
+                    m_BottomRt.gameObject.SetActive(false);
+            }
+
+            SetBezelAlpha(1f);
+        }
+
+        /// <summary>
+        /// 赛前→比赛：顶栏整体（含 TopBand）上移收起再下移入场，底栏同时移入；Bezel 同步淡出再淡入。
+        /// </summary>
+        void PlayPrematchToMatchChrome()
+        {
+            KillChromeIntro();
+            EnsureChromeTargets();
+            m_IntroPlaying = true;
+            m_ChromeShown = true;
+
+            float dur = Mathf.Max(0.05f, chromeIntroDuration);
+            float half = dur * 0.5f;
+            float topSlide = m_TopRoot != null
+                ? Mathf.Max(TopIntroSlide, m_TopRoot.rect.height + 20f)
+                : TopIntroSlide;
+            Vector2 topUp = m_TopRest + new Vector2(0f, topSlide);
+
+            if (m_TopRoot != null)
+            {
+                m_TopRoot.gameObject.SetActive(true);
+                m_TopRoot.SetAsLastSibling();
+                m_TopRoot.anchoredPosition = m_TopRest;
+                RefreshTopBarSorting();
+            }
+
+            if (topBar != null)
+            {
+                topBar.SetTaskBarVisible(true);
+                topBar.Refresh();
+            }
+
+            SetBezelAlpha(1f);
+
+            m_IntroSeq = DOTween.Sequence().SetUpdate(true).SetLink(gameObject)
+                .OnComplete(() =>
+                {
+                    m_IntroPlaying = false;
+                    SetBezelAlpha(1f);
+                    RefreshTopBarSorting();
+                });
+
+            if (m_TopRoot != null)
+            {
+                m_IntroSeq.Append(m_TopRoot.DOAnchorPos(topUp, half).SetEase(Ease.InCubic));
+                m_IntroSeq.Append(m_TopRoot.DOAnchorPos(m_TopRest, half).SetEase(Ease.OutCubic));
+            }
+
+            if (m_BezelGroup != null)
+            {
+                m_IntroSeq.Insert(0f, m_BezelGroup.DOFade(0f, half).SetEase(Ease.InCubic));
+                m_IntroSeq.Insert(half, m_BezelGroup.DOFade(1f, half).SetEase(Ease.OutCubic));
+            }
+
+            if (m_BottomRt != null)
+            {
+                float bottomSlide = Mathf.Max(BottomIntroSlide, m_BottomRt.rect.height + 20f);
+                m_BottomRt.gameObject.SetActive(true);
+                m_BottomRt.anchoredPosition = m_BottomRest + new Vector2(0f, -bottomSlide);
+                if (m_BottomGroup != null)
+                    m_BottomGroup.alpha = 0f;
+                // 底栏与顶栏下半段移入对齐
+                m_IntroSeq.Insert(half, m_BottomRt.DOAnchorPos(m_BottomRest, half).SetEase(Ease.OutCubic));
+                if (m_BottomGroup != null)
+                    m_IntroSeq.Insert(half, m_BottomGroup.DOFade(1f, half).SetEase(Ease.OutCubic));
+            }
+        }
+
+        void ShowMatchChromeSnap()
+        {
+            KillChromeIntro();
+            m_ChromeShown = true;
+            m_IntroPlaying = false;
+
+            if (m_TopRoot != null)
+            {
+                m_TopRoot.gameObject.SetActive(true);
+                m_TopRoot.anchoredPosition = m_TopRest;
+                m_TopRoot.SetAsLastSibling();
+                RefreshTopBarSorting();
+            }
+
+            if (m_BottomRt != null)
+            {
+                m_BottomRt.gameObject.SetActive(true);
+                m_BottomRt.anchoredPosition = m_BottomRest;
+                if (m_BottomGroup != null)
+                    m_BottomGroup.alpha = 1f;
+            }
+
+            SetBezelAlpha(1f);
+        }
+
+        void SetBezelAlpha(float alpha)
+        {
+            if (m_BezelGroup != null)
+                m_BezelGroup.alpha = alpha;
+        }
+
+        void RefreshTopBarSorting()
+        {
+            if (m_TopRoot == null)
+                return;
+            var scoreBar = m_TopRoot.GetComponentInChildren<UwbScoreBar>(true);
+            if (scoreBar != null)
+                scoreBar.RefreshSorting();
+        }
+
+        void KillChromeIntro()
+        {
+            if (m_IntroSeq != null && m_IntroSeq.IsActive())
+                m_IntroSeq.Kill();
+            m_IntroSeq = null;
+            m_IntroPlaying = false;
+            if (m_TopRoot != null)
+                m_TopRoot.DOKill();
+            if (m_BottomRt != null)
+                m_BottomRt.DOKill();
+            if (m_BottomGroup != null)
+                m_BottomGroup.DOKill();
+            if (m_BezelGroup != null)
+                m_BezelGroup.DOKill();
+        }
+
+        static void StripCanvasGroup(GameObject go)
+        {
+            if (go == null)
+                return;
+            var cg = go.GetComponent<CanvasGroup>();
+            if (cg != null)
+                Destroy(cg);
+        }
+
+        static CanvasGroup EnsureCanvasGroup(GameObject go)
+        {
+            var cg = go.GetComponent<CanvasGroup>();
+            if (cg == null)
+                cg = go.AddComponent<CanvasGroup>();
+            return cg;
         }
 
         bool BindSync()

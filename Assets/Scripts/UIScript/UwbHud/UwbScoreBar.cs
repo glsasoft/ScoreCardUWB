@@ -89,6 +89,13 @@ namespace LetsPiu.UI
             ApplyCanvasOrder(force: true);
         }
 
+        /// <summary>顶栏显隐/移入后强制重算特效 Canvas 层级。</summary>
+        public void RefreshSorting()
+        {
+            EnsureRootCanvas();
+            ApplyCanvasOrder(force: true);
+        }
+
         // 排查 4K 下比分条特效异常：记录各时刻的分辨率、画布缩放、特效缩放
         Vector2Int m_LogScreen;
         float m_LogTimer;
