@@ -2,8 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using UnityEditor;
-using UnityEditor.Android;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
 
@@ -89,7 +89,7 @@ public static class AndroidReleaseApkBuilder
             return;
         }
 
-        string sdkRoot = AndroidExternalToolsSettings.sdkRootPath;
+        string sdkRoot = AndroidExtTools.SdkRootPath;
         try
         {
             if (!PrepareJdk11CompatibleCmdlineTools(sdkRoot))
@@ -179,9 +179,9 @@ public static class AndroidReleaseApkBuilder
                 $"  version={PlayerSettings.bundleVersion} ({PlayerSettings.Android.bundleVersionCode})\n" +
                 $"  keystore={keystore}\n" +
                 $"  alias={alias}\n" +
-                $"  jdk={AndroidExternalToolsSettings.jdkRootPath}\n" +
-                $"  sdk={AndroidExternalToolsSettings.sdkRootPath}\n" +
-                $"  ndk={AndroidExternalToolsSettings.ndkRootPath}\n" +
+                $"  jdk={AndroidExtTools.JdkRootPath}\n" +
+                $"  sdk={AndroidExtTools.SdkRootPath}\n" +
+                $"  ndk={AndroidExtTools.NdkRootPath}\n" +
                 $"  scenes={string.Join(", ", scenes)}\n" +
                 $"  output={apkPath}");
 
@@ -242,29 +242,17 @@ public static class AndroidReleaseApkBuilder
 
         try
         {
-            AndroidExternalToolsSettings.jdkRootPath = jdk;
-            AndroidExternalToolsSettings.sdkRootPath = sdk;
+            AndroidExtTools.JdkRootPath = jdk;
+            AndroidExtTools.SdkRootPath = sdk;
             if (!string.IsNullOrEmpty(ndk))
             {
-                AndroidExternalToolsSettings.ndkRootPath = ndk;
+                AndroidExtTools.NdkRootPath = ndk;
             }
         }
         catch (Exception e)
         {
-            Fail($"写入 AndroidExternalToolsSettings 失败：{e.Message}");
+            Fail($"写入 Android External Tools 失败：{e.Message}");
             return false;
-        }
-
-        // 同步 EditorPrefs，避免 Preferences UI / 后续进程仍读到旧的空 OpenJDK 路径
-        EditorPrefs.SetBool("JdkUseEmbedded", false);
-        EditorPrefs.SetString("JdkPath", jdk);
-        EditorPrefs.SetString("Jdk11Path", jdk);
-        EditorPrefs.SetBool("SdkUseEmbedded", false);
-        EditorPrefs.SetString("AndroidSdkRoot", sdk);
-        if (!string.IsNullOrEmpty(ndk))
-        {
-            EditorPrefs.SetBool("NdkUseEmbedded", false);
-            EditorPrefs.SetString("AndroidNdkRootR23B", ndk.Replace('\\', '/'));
         }
 
         if (!IsValidUnityAndroidJdkRoot(jdk))
@@ -275,9 +263,9 @@ public static class AndroidReleaseApkBuilder
 
         Debug.Log(
             $"[AndroidReleaseApkBuilder] External Tools 已校正\n" +
-            $"  JDK={AndroidExternalToolsSettings.jdkRootPath}\n" +
-            $"  SDK={AndroidExternalToolsSettings.sdkRootPath}\n" +
-            $"  NDK={AndroidExternalToolsSettings.ndkRootPath}");
+            $"  JDK={AndroidExtTools.JdkRootPath}\n" +
+            $"  SDK={AndroidExtTools.SdkRootPath}\n" +
+            $"  NDK={AndroidExtTools.NdkRootPath}");
         return true;
     }
 
@@ -286,7 +274,7 @@ public static class AndroidReleaseApkBuilder
         // Unity 2022 Android 构建要求 JDK 11；优先已知 11，再扫环境变量（可能是 Android Studio 的 21）。
         var candidates = new List<string>
         {
-            AndroidExternalToolsSettings.jdkRootPath,
+            AndroidExtTools.JdkRootPath,
             Environment.GetEnvironmentVariable("ANDROID_JDK"),
             Environment.GetEnvironmentVariable("JAVA_HOME"),
         };
@@ -368,7 +356,7 @@ public static class AndroidReleaseApkBuilder
             candidates.Add(localProjectSdk);
         }
 
-        candidates.Add(AndroidExternalToolsSettings.sdkRootPath);
+        candidates.Add(AndroidExtTools.SdkRootPath);
         candidates.Add(Environment.GetEnvironmentVariable("ANDROID_HOME"));
         candidates.Add(Environment.GetEnvironmentVariable("ANDROID_SDK_ROOT"));
         candidates.Add(localProjectSdk);
@@ -423,7 +411,7 @@ public static class AndroidReleaseApkBuilder
 
     static string ResolveNdkRoot(string sdkRoot)
     {
-        string current = NormalizeExistingDir(AndroidExternalToolsSettings.ndkRootPath);
+        string current = NormalizeExistingDir(AndroidExtTools.NdkRootPath);
         if (!string.IsNullOrEmpty(current) && Directory.Exists(current))
         {
             return current;
@@ -910,6 +898,132 @@ public static class AndroidReleaseApkBuilder
         {
             throw new InvalidOperationException(message);
         }
+    }
+}
+
+/// <summary>
+/// 读写 JDK/SDK/NDK 路径。优先走 AndroidExternalToolsSettings（需安装 Android 模块），
+/// 否则回退 EditorPrefs，避免未装 Android Build Support 时 CS0103。
+/// </summary>
+static class AndroidExtTools
+{
+    const string SettingsTypeName =
+        "UnityEditor.Android.AndroidExternalToolsSettings, UnityEditor.Android.Extensions";
+
+    static Type s_SettingsType;
+    static bool s_Resolved;
+
+    static Type SettingsType
+    {
+        get
+        {
+            if (!s_Resolved)
+            {
+                s_Resolved = true;
+                s_SettingsType = Type.GetType(SettingsTypeName);
+                if (s_SettingsType == null)
+                {
+                    foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+                    {
+                        s_SettingsType = asm.GetType("UnityEditor.Android.AndroidExternalToolsSettings");
+                        if (s_SettingsType != null)
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            return s_SettingsType;
+        }
+    }
+
+    public static string JdkRootPath
+    {
+        get => GetPath("jdkRootPath", "JdkPath");
+        set
+        {
+            SetPath("jdkRootPath", value);
+            EditorPrefs.SetBool("JdkUseEmbedded", false);
+            EditorPrefs.SetString("JdkPath", value ?? string.Empty);
+            EditorPrefs.SetString("Jdk11Path", value ?? string.Empty);
+        }
+    }
+
+    public static string SdkRootPath
+    {
+        get => GetPath("sdkRootPath", "AndroidSdkRoot");
+        set
+        {
+            SetPath("sdkRootPath", value);
+            EditorPrefs.SetBool("SdkUseEmbedded", false);
+            EditorPrefs.SetString("AndroidSdkRoot", value ?? string.Empty);
+        }
+    }
+
+    public static string NdkRootPath
+    {
+        get
+        {
+            string path = GetPath("ndkRootPath", "AndroidNdkRootR23B");
+            if (string.IsNullOrEmpty(path))
+            {
+                path = EditorPrefs.GetString("AndroidNdkRootR21", string.Empty);
+            }
+
+            if (string.IsNullOrEmpty(path))
+            {
+                path = EditorPrefs.GetString("AndroidNdkRoot", string.Empty);
+            }
+
+            return path;
+        }
+        set
+        {
+            SetPath("ndkRootPath", value);
+            string normalized = string.IsNullOrEmpty(value) ? string.Empty : value.Replace('\\', '/');
+            EditorPrefs.SetBool("NdkUseEmbedded", false);
+            EditorPrefs.SetString("AndroidNdkRootR23B", normalized);
+        }
+    }
+
+    static string GetPath(string propertyName, string editorPrefsKey)
+    {
+        Type type = SettingsType;
+        if (type != null)
+        {
+            PropertyInfo prop = type.GetProperty(propertyName, BindingFlags.Public | BindingFlags.Static);
+            if (prop != null)
+            {
+                try
+                {
+                    return prop.GetValue(null) as string;
+                }
+                catch
+                {
+                    // fall through to EditorPrefs
+                }
+            }
+        }
+
+        return EditorPrefs.GetString(editorPrefsKey, string.Empty);
+    }
+
+    static void SetPath(string propertyName, string value)
+    {
+        Type type = SettingsType;
+        if (type == null)
+        {
+            return;
+        }
+
+        PropertyInfo prop = type.GetProperty(propertyName, BindingFlags.Public | BindingFlags.Static);
+        if (prop == null || !prop.CanWrite)
+        {
+            return;
+        }
+
+        prop.SetValue(null, value ?? string.Empty);
     }
 }
 
