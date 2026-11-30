@@ -17,6 +17,7 @@ namespace LetsPiu.UI
         [SerializeField] UwbPlayerTagItem tagTemplate;
         [SerializeField] UwbPlayerCardItem[] redCards;
         [SerializeField] UwbPlayerCardItem[] blueCards;
+        [SerializeField] GameObject bottomBar;
 
         [Tooltip("标牌底边中点相对人物头顶挂点的偏移（画布单位，向上为正）")]
         [SerializeField] Vector2 tagOffset = new Vector2(0f, 6f);
@@ -122,9 +123,35 @@ namespace LetsPiu.UI
             if (UwbHudData.UseMock)
                 UwbHudMock.Apply(m_Players.Values, Time.time - m_OpenTime);
 
-            topBar.Refresh();
-            RefreshCards();
-            RefreshTags();
+            // 赛前顶栏改由 UwbPreMatchWaitPanel 内同一预制体实例负责；本面板藏顶栏/底栏/标牌
+            bool waiting = UwbHudData.IsPreMatchWait;
+            if (topBar != null)
+            {
+                Transform topRoot = topBar.transform.parent != null
+                                    && topBar.transform.parent.name == "UwbHudTopBarRoot"
+                    ? topBar.transform.parent
+                    : topBar.transform;
+                if (topRoot.gameObject.activeSelf == waiting)
+                    topRoot.gameObject.SetActive(!waiting);
+                if (!waiting)
+                {
+                    // 顶栏必须画在 Frame 之上
+                    topRoot.SetAsLastSibling();
+                    topBar.SetTaskBarVisible(true);
+                    topBar.Refresh();
+                }
+            }
+
+            if (bottomBar != null && bottomBar.activeSelf == waiting)
+                bottomBar.SetActive(!waiting);
+            if (tagLayer != null && tagLayer.gameObject.activeSelf == waiting)
+                tagLayer.gameObject.SetActive(!waiting);
+
+            if (!waiting)
+            {
+                RefreshCards();
+                RefreshTags();
+            }
         }
 
         bool BindSync()

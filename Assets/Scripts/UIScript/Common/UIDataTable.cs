@@ -33,6 +33,7 @@ namespace LetsPiu
             AddPanelData(UIID.HomePagePanel, typeof(HomePageLogic), "HomePagePanel");
             AddPanelData(UIID.OfflinePage, typeof(OfflinePageLogic), "OfflinePage");
             AddPanelData(UIID.UwbGameHudPanel, typeof(LetsPiu.UI.UwbGameHudPanel), "UwbGameHudPanel");
+            AddPanelData(UIID.UwbPreMatchWaitPanel, typeof(LetsPiu.UI.UwbPreMatchWaitPanel), "UwbPreMatchWaitPanel");
             #endregion
 
             #region loading面板定义

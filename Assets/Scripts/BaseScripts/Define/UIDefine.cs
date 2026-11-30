@@ -186,6 +186,8 @@ namespace LetsPiu.UIDefine
 
         /// <summary>UWB 单屏比分牌「游戏中」HUD（顶部比分条、底部队员卡片、人物头顶标牌）；追加在末尾避免序列化错位。</summary>
         UwbGameHudPanel,
+        /// <summary>UWB 赛前等待独立面板（S1～S2 投屏后显示）；追加在末尾避免序列化错位。</summary>
+        UwbPreMatchWaitPanel,
 
         #endregion
 
