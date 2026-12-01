@@ -257,6 +257,8 @@ namespace LetsPiu.Character
             Renderer tint = modelPrefab == null ? go.GetComponentInChildren<Renderer>() : null;
             view.Bind(id, tint, gaitReferenceSpeed, statusHeight, worldUiScale);
             view.StatusVisible = showWorldStatus;
+            if (VenuePrematchLook.Active)
+                VenuePrematchLook.ApplyTo(view);
 
             track = new Track { view = view };
             _tracks.Add(id, track);
