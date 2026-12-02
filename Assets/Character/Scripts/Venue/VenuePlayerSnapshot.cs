@@ -21,5 +21,15 @@ namespace LetsPiu.Character
         public int maxHp;
         public bool firing;
         public double time;
+
+        // 延迟探针（可选）：网络线程收包时刻 / 主线程出队时刻（Stopwatch ticks）
+        [NonSerialized] public long latencyNetTicks;
+        [NonSerialized] public long latencyDequeueTicks;
+        [NonSerialized] public long deviceTimeMs;
+        [NonSerialized] public string uid;
+        [NonSerialized] public int pendingAtDequeue;
+        [NonSerialized] public float velX;
+        [NonSerialized] public float velY;
+        [NonSerialized] public float velZ;
     }
 }

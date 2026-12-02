@@ -132,7 +132,8 @@ namespace LetsPiu.Character.Uwb
             float fallbackAreaZ = 24f,
             float cellSize = DefaultCell,
             int mapLayer = Layer.Obstacles,
-            float agentRadius = AgentRadiusMeters)
+            float agentRadius = AgentRadiusMeters,
+            float obstructPad = AgentRadiusMeters + ObstructClearanceMeters)
         {
             if (space == null)
                 return null;
@@ -160,7 +161,7 @@ namespace LetsPiu.Character.Uwb
                 Debug.LogWarning("[UwbWalkGrid] 无法估地图包围盒，回退中心对称区域");
             }
 
-            return BuildRect(space, originX, originZ, sizeX, sizeZ, cellSize, mapLayer, agentRadius);
+            return BuildRect(space, originX, originZ, sizeX, sizeZ, cellSize, mapLayer, agentRadius, obstructPad);
         }
 
         public static UwbVenueWalkGrid Build(
@@ -183,7 +184,8 @@ namespace LetsPiu.Character.Uwb
             float sizeZ,
             float cellSize,
             int mapLayer,
-            float agentRadius = AgentRadiusMeters)
+            float agentRadius = AgentRadiusMeters,
+            float obstructPad = AgentRadiusMeters + ObstructClearanceMeters)
         {
             float cell = Mathf.Max(0.25f, cellSize);
             int cols = Mathf.Max(2, Mathf.CeilToInt(sizeX / cell));
@@ -204,7 +206,7 @@ namespace LetsPiu.Character.Uwb
                 }
             }
 
-            int stamped = StampObstructBoxes(space, walkable, originX, originZ, cell, cols, rows);
+            int stamped = StampObstructBoxes(space, walkable, originX, originZ, cell, cols, rows, obstructPad);
             var grid = new UwbVenueWalkGrid(originX, originZ, cell, cols, rows, walkable);
             Debug.Log(
                 $"[UwbWalkGrid] build cells={cols}x{rows} origin=({originX:0.##},{originZ:0.##}) " +
@@ -291,7 +293,8 @@ namespace LetsPiu.Character.Uwb
             float originZ,
             float cell,
             int cols,
-            int rows)
+            int rows,
+            float pad)
         {
             var boxes = new List<Bounds>(8);
             var roots = UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects();
@@ -322,8 +325,6 @@ namespace LetsPiu.Character.Uwb
             if (boxes.Count == 0)
                 return 0;
 
-            // 障碍箱的外扩与墙体半径无关：不同网格（Mock 漫游/纠偏）里箱子间的缝隙要一致，否则拓扑对不上
-            float pad = AgentRadiusMeters + ObstructClearanceMeters;
             int blockedCells = 0;
             for (int bi = 0; bi < boxes.Count; bi++)
             {
@@ -357,8 +358,61 @@ namespace LetsPiu.Character.Uwb
                 }
             }
 
-            Debug.Log($"[UwbWalkGrid] stamped obstruct boxes={boxes.Count} cells={blockedCells}");
+            Debug.Log($"[UwbWalkGrid] stamped obstruct boxes={boxes.Count} cells={blockedCells} pad={pad:0.##}m");
             return boxes.Count;
+        }
+
+        /// <summary>
+        /// 调试用地面网格（世界坐标，顶点色）：不可走红色；可走格按连通区着色（最大连通区绿色）。
+        /// </summary>
+        public Mesh BuildDebugMesh(VenueSpace space, float heightMeters = 0.05f)
+        {
+            if (space == null || !Ready)
+                return null;
+
+            int count = _cols * _rows;
+            var verts = new Vector3[count * 4];
+            var colors = new Color[count * 4];
+            var tris = new int[count * 6];
+            float h = _cell * 0.45f;
+            Color blocked = new Color(1f, 0.1f, 0.1f, 0.4f);
+            Color main = new Color(0.1f, 1f, 0.2f, 0.15f);
+            for (int i = 0; i < count; i++)
+            {
+                Color c;
+                if (!_walkable[i])
+                    c = blocked;
+                else if (_component[i] == _largestComponent)
+                    c = main;
+                else
+                {
+                    c = Color.HSVToRGB((_component[i] * 0.137f + 0.5f) % 1f, 0.9f, 1f);
+                    c.a = 0.5f;
+                }
+
+                CellCenter(i, out float vx, out float vz);
+                int v = i * 4;
+                verts[v] = space.ToWorld(new Vector3(vx - h, heightMeters, vz - h));
+                verts[v + 1] = space.ToWorld(new Vector3(vx - h, heightMeters, vz + h));
+                verts[v + 2] = space.ToWorld(new Vector3(vx + h, heightMeters, vz + h));
+                verts[v + 3] = space.ToWorld(new Vector3(vx + h, heightMeters, vz - h));
+                colors[v] = colors[v + 1] = colors[v + 2] = colors[v + 3] = c;
+                int t = i * 6;
+                tris[t] = v;
+                tris[t + 1] = v + 1;
+                tris[t + 2] = v + 2;
+                tris[t + 3] = v;
+                tris[t + 4] = v + 2;
+                tris[t + 5] = v + 3;
+            }
+
+            var mesh = new Mesh { name = "UwbWalkGridDebug" };
+            mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+            mesh.vertices = verts;
+            mesh.colors = colors;
+            mesh.triangles = tris;
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         public bool IsWalkableVenue(float venueX, float venueZ)
@@ -366,6 +420,119 @@ namespace LetsPiu.Character.Uwb
             if (!TryVenueToCell(venueX, venueZ, out int cx, out int cz))
                 return false;
             return _walkable[Index(cx, cz, _cols)];
+        }
+
+        /// <summary>
+        /// 把点吸到最近可走格中心。实时纠偏穿墙时用，不做路径爬行。
+        /// </summary>
+        public bool TrySnapToWalkable(float venueX, float venueZ, out Vector2 venueXz)
+        {
+            venueXz = default;
+            if (!TryNearestWalkable(venueX, venueZ, out int cell))
+                return false;
+            CellCenter(cell, out venueXz.x, out venueXz.y);
+            return true;
+        }
+
+        /// <summary>
+        /// 投影到离 raw 最近的可走点（沿 raw→最近格心二分），避免直接钉格心造成走动抖动。
+        /// </summary>
+        public bool TryProjectToWalkable(float venueX, float venueZ, out Vector2 venueXz)
+        {
+            return TryProjectToWalkable(venueX, venueZ, preferComponent: -999, out venueXz);
+        }
+
+        /// <summary>
+        /// preferComponent≥0 时优先吸到同一连通分量（避免墙内点被吸到墙对面）。
+        /// </summary>
+        public bool TryProjectToWalkable(float venueX, float venueZ, int preferComponent, out Vector2 venueXz)
+        {
+            venueXz = default;
+            if (IsWalkableVenue(venueX, venueZ))
+            {
+                venueXz = new Vector2(venueX, venueZ);
+                return true;
+            }
+
+            int cell = -1;
+            if (preferComponent >= 0)
+            {
+                if (!TryNearestWalkableInComponent(venueX, venueZ, preferComponent, out cell))
+                    TryNearestWalkable(venueX, venueZ, out cell);
+            }
+            else if (!TryNearestWalkable(venueX, venueZ, out cell))
+            {
+                return false;
+            }
+
+            if (cell < 0)
+                return false;
+
+            CellCenter(cell, out float cx, out float cz);
+            Vector2 raw = new Vector2(venueX, venueZ);
+            Vector2 center = new Vector2(cx, cz);
+            if (!IsWalkableVenue(center.x, center.y))
+            {
+                venueXz = center;
+                return true;
+            }
+
+            Vector2 lo = raw;
+            Vector2 hi = center;
+            for (int i = 0; i < 12; i++)
+            {
+                Vector2 mid = (lo + hi) * 0.5f;
+                if (IsWalkableVenue(mid.x, mid.y))
+                    hi = mid;
+                else
+                    lo = mid;
+            }
+
+            venueXz = hi;
+            return true;
+        }
+
+        public bool TryGetComponentId(float venueX, float venueZ, out int componentId)
+        {
+            componentId = -1;
+            if (!TryResolveCell(venueX, venueZ, out int cell))
+                return false;
+            if (!_walkable[cell])
+                return false;
+            componentId = _component[cell];
+            return componentId >= 0;
+        }
+
+        public bool SameComponent(float ax, float az, float bx, float bz)
+        {
+            return TryGetComponentId(ax, az, out int ca) &&
+                   TryGetComponentId(bx, bz, out int cb) &&
+                   ca == cb;
+        }
+
+        bool TryNearestWalkableInComponent(float venueX, float venueZ, int componentId, out int index)
+        {
+            index = -1;
+            if (componentId < 0 ||
+                !_cellsByComponent.TryGetValue(componentId, out List<int> list) ||
+                list == null || list.Count == 0)
+                return false;
+
+            float best = float.PositiveInfinity;
+            for (int i = 0; i < list.Count; i++)
+            {
+                int id = list[i];
+                CellCenter(id, out float px, out float pz);
+                float dx = px - venueX;
+                float dz = pz - venueZ;
+                float d = dx * dx + dz * dz;
+                if (d >= best)
+                    continue;
+                best = d;
+                index = id;
+            }
+
+            return index >= 0;
         }
 
         /// <summary>
@@ -431,6 +598,28 @@ namespace LetsPiu.Character.Uwb
             {
                 Vector2 p = Vector2.Lerp(a, b, i / (float)n);
                 if (!IsWalkableVenue(p.x, p.y))
+                    return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// 更严的线段检测：1/4 格采样，且中段不能贴墙擦角（避免「看起来可走、实际穿箱」）。
+        /// </summary>
+        public bool SegmentWalkableStrict(Vector2 a, Vector2 b)
+        {
+            float len = Vector2.Distance(a, b);
+            int n = Mathf.Max(1, Mathf.CeilToInt(len / (_cell * 0.25f)));
+            for (int i = 1; i <= n; i++)
+            {
+                Vector2 p = Vector2.Lerp(a, b, i / (float)n);
+                if (!IsWalkableVenue(p.x, p.y))
+                    return false;
+                if (len > _cell &&
+                    Vector2.Distance(p, a) > _cell * 0.5f &&
+                    Vector2.Distance(p, b) > _cell * 0.5f &&
+                    IsNearWall(p.x, p.y))
                     return false;
             }
 

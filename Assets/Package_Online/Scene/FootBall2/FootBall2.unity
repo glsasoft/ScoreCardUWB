@@ -2252,7 +2252,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   space: {fileID: 0}
   modelPrefab: {fileID: 973057003}
-  interpolationDelay: 0.3
+  interpolationDelay: 0
   removeAfterSeconds: 2
   gaitReferenceSpeed: 1.5
   modelYawOffset: 0
@@ -2335,8 +2335,9 @@ MonoBehaviour:
   usePushAll: 0
   pushAllInterval: 0.1
   enableCorrection: 1
-  correctionLagFrames: 5
+  correctionLagFrames: 0
   correctionGridCell: 0.25
+  livePresentationDelaySec: 2
   correctionDebugDraw: 1
   disableLegacyMockFeed: 1
   ensureSettingsPanel: 1

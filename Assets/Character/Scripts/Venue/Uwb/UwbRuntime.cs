@@ -4,8 +4,8 @@ using UnityEngine;
 namespace LetsPiu.Character.Uwb
 {
     /// <summary>
-    /// UWB 定位入口。Editor 启动默认 Mock；正式包启动 LiveMqtt（已保存 broker），连不上不回落 Mock。
-    /// Mock/Replay 在正式包仅会话内手动「应用」，不作为开机默认写盘。
+    /// UWB 定位入口。启动默认 LiveWs（IPS Tool WebSocket）；连不上不回落 Mock。
+    /// Mock/Replay 仅会话内手动「应用」，不作为开机默认写盘。
     /// </summary>
     [DisallowMultipleComponent]
     [DefaultExecutionOrder(50)]
@@ -14,8 +14,11 @@ namespace LetsPiu.Character.Uwb
         [Header("总开关")]
         [SerializeField] bool enableUwb = true;
 
-        [Header("数据源（开机强制 LiveMqtt，此处仅编辑器预览）")]
-        [SerializeField] UwbSourceMode sourceMode = UwbSourceMode.LiveMqtt;
+        [Header("数据源（开机强制 LiveWs；Mock/Replay 仅会话内手动应用）")]
+        [SerializeField] UwbSourceMode sourceMode = UwbSourceMode.LiveWs;
+
+        [Header("WebSocket（LiveWs / IPS Tool）")]
+        [SerializeField] string wsUrl = "ws://192.168.110.254:8080/api/v1/ws";
 
         [Header("MQTT（LiveMqtt）")]
         [SerializeField] string mqttBrokerUrl = "mqtt://192.168.0.15:1883";
@@ -60,11 +63,24 @@ namespace LetsPiu.Character.Uwb
         [SerializeField] bool usePushAll = false;
         [SerializeField] float pushAllInterval = 0.1f;
 
-        [Header("渲染前纠偏（地图匹配，会让位置多滞后 lagFrames 帧）")]
+        [Header("每次运行会话日志（新建文件，不删旧）")]
+        [SerializeField] bool enableSessionTrace = true;
+        [Tooltip("留空则用 RecordDirectory/sessions")]
+        [SerializeField] string sessionTraceDirectory = "";
+
+        [Header("渲染前纠偏（统一表现延迟，默认 2s）")]
         [SerializeField] bool enableCorrection = true;
-        [SerializeField] int correctionLagFrames = 5;
+        [SerializeField] int correctionLagFrames = 0;
         [SerializeField] float correctionGridCell = 0.25f;
+        [Tooltip("所有玩家统一的表现延迟（秒），略长有助于抹平墙边纠偏步长")]
+        [SerializeField] float livePresentationDelaySec = 2f;
         [SerializeField] bool correctionDebugDraw = true;
+        [Tooltip("地面显示纠偏用可走网格：红=不可走，绿=最大连通区，其他颜色=孤立连通区（设置面板「仿真」页可开关）")]
+        [SerializeField] bool drawCorrectionGrid = false;
+        [Tooltip("纠偏网格里无碰撞障碍箱（s_slg_obstruct*）四周外扩（米）。过大会把箱子间过道堵死")]
+        [SerializeField] float correctionObstructPadM = 0.15f;
+        [Tooltip("场景中显示纠偏前的真实定位点（黄色柱），实时跟随未穿墙调整的位置")]
+        [SerializeField] bool showRawPositionMarker = true;
 
         [Header("与旧 MockFeed 共存")]
         [SerializeField] bool disableLegacyMockFeed = true;
@@ -74,23 +90,35 @@ namespace LetsPiu.Character.Uwb
 
         IUwbTransport _transport;
         UwbMqttTransport _mqtt;
+        UwbWsTransport _ws;
         UwbVenueBridge _bridge;
         UwbRecorder _recorder;
+        UwbSessionTrace _sessionTrace;
         const float CorrectionAgentRadiusM = 0.15f;
         UwbPositionCorrector _corrector;
         UwbVenueWalkGrid _physGrid;
+        GameObject _gridViewGo;
         float _baseInterpolationDelay;
         float _maxFrameDt;
         float _logTimer;
         bool _alertShown;
+        float _staleAgeHoldSec;
+        float _staleReconnectCooldown;
+        int _staleWatchAccepted;
 
         public UwbSourceMode ActiveMode => sourceMode;
         public int AcceptedCount => _bridge != null ? _bridge.Accepted : 0;
         public int TrackedTags => _bridge != null ? _bridge.TrackedTags : 0;
         public string RecordPath => _recorder != null ? _recorder.FilePath : null;
+        public string SessionTracePath => _sessionTrace != null ? _sessionTrace.FilePath : null;
         public string RecordDirectory =>
             string.IsNullOrEmpty(recordDirectory) ? UwbRecordStore.DefaultDirectory : recordDirectory;
+        public string SessionTraceDirectory =>
+            string.IsNullOrEmpty(sessionTraceDirectory)
+                ? Path.Combine(RecordDirectory, "sessions")
+                : sessionTraceDirectory;
         public bool IsMqttConnected => _mqtt != null && _mqtt.IsRunning;
+        public bool IsWsConnected => _ws != null && _ws.IsRunning;
 
         void Awake()
         {
@@ -99,13 +127,12 @@ namespace LetsPiu.Character.Uwb
             if (string.IsNullOrEmpty(recordDirectory))
                 recordDirectory = UwbRecordStore.DefaultDirectory;
 
+            // 本地 uwb_config.json 优先；没有则用代码预制默认（含现场偏移）
             // 只加载连接/偏移等参数；运行模式不跟盘
-            UwbConfigData saved = UwbConfigFile.LoadOrNull();
-            if (saved != null)
-                ApplyConfig(saved, restart: false, applySourceMode: false);
+            ApplyConfig(UwbConfigFile.LoadOrDefault(), restart: false, applySourceMode: false);
 
-            // Editor 启动默认 Mock 方便调试；正式包（exe/android）启动固定连 MQTT
-            sourceMode = Application.isEditor ? UwbSourceMode.Mock : UwbSourceMode.LiveMqtt;
+            // 启动固定连 IPS Tool WebSocket；Mock/Replay 仅设置里手动「应用」
+            sourceMode = UwbSourceMode.LiveWs;
 
             if (ensureSettingsPanel)
                 UwbSettingsPanel.EnsureExists();
@@ -137,11 +164,10 @@ namespace LetsPiu.Character.Uwb
             float dt = Time.deltaTime;
             _transport?.Tick(dt);
             _bridge?.Tick(dt);
+            UwbLatencyProbe.Tick(dt);
+            TickStaleStreamWatchdog(dt);
 
-            // 纠偏输出比原始数据晚 lagFrames 帧，回放延迟要同步加大，否则位置会卡顿
-            if (_corrector != null && sync != null)
-                sync.interpolationDelay = _baseInterpolationDelay + _corrector.LagSeconds;
-
+            // 实时优先：不再把纠偏 LagSeconds 叠进回放延迟（那会把人钉住几秒）
             if (dt > _maxFrameDt)
                 _maxFrameDt = dt;
 
@@ -167,13 +193,24 @@ namespace LetsPiu.Character.Uwb
             }
             Debug.Log(
                 $"[UwbRuntime] mode={sourceMode} accepted={_bridge.Accepted} fail={_bridge.ParseFail} " +
-                $"tags={_bridge.TrackedTags} mqtt={(IsMqttConnected ? "up" : "down")}");
+                $"tags={_bridge.TrackedTags} pending={_bridge.PendingRaw} " +
+                $"staleDrop={_bridge.StaleDropped} ageDrop={_bridge.AgeDropped} " +
+                $"deviceAgeAvg={_bridge.AvgDeviceAgeSec:0.###}s max={_bridge.MaxDeviceAgeSec:0.###}s " +
+                $"utcNowMs={System.DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()} " +
+                $"lastVenue=({_bridge.LastVenue.x:0.##},{_bridge.LastVenue.z:0.##}) " +
+                $"ws={(IsWsConnected ? "up" : "down")} mqtt={(IsMqttConnected ? "up" : "down")} " +
+                $"correction={(_corrector != null ? "on" : "off")}");
+            _bridge.ResetAgeStats();
             if (_corrector != null && _corrector.Outputs > 0)
             {
                 Debug.Log(
                     $"[UwbCorrect] out={_corrector.Outputs} viterbi={_corrector.ViterbiRuns} moved>0.3m={_corrector.Moved} " +
                     $"avgShift={(_corrector.SumDisplacement / _corrector.Outputs):0.###}m " +
-                    $"maxShift={_corrector.MaxDisplacement:0.##}m breaks={_corrector.Breaks} " +
+                    $"maxShift={_corrector.MaxDisplacement:0.##}m reacq={_corrector.Reacquires} " +
+                    $"segBlock={_corrector.SegmentBlocked} detour={_corrector.PathDetours} " +
+                    $"stopWall={_corrector.SideFlipBlocked} spikeHold={_corrector.SpikeHeld} " +
+                    $"spikeOk={_corrector.SpikeAccepted} compJump={_corrector.CompJumps} " +
+                    $"thin={_corrector.ThinCrossings} longWait={_corrector.LongDetourHolds} " +
                     $"lag={_corrector.LagSeconds:0.##}s");
                 _corrector.ResetStats();
             }
@@ -188,6 +225,7 @@ namespace LetsPiu.Character.Uwb
                 enableUwb = enableUwb,
                 // 导出会话态仅供面板显示；写盘时再剥离 Mock/Replay
                 sourceMode = sourceMode.ToString(),
+                wsUrl = wsUrl,
                 mqttBrokerUrl = mqttBrokerUrl,
                 mqttTopic = mqttTopic,
                 mqttClientId = mqttClientId,
@@ -207,6 +245,7 @@ namespace LetsPiu.Character.Uwb
                 offsetX = offset.x,
                 offsetY = offset.y,
                 offsetZ = offset.z,
+                yawDegrees = mapper != null ? mapper.yawDegrees : -90f,
                 scaleX = scale.x,
                 scaleY = scale.y,
                 scaleZ = scale.z,
@@ -215,13 +254,13 @@ namespace LetsPiu.Character.Uwb
         }
 
         /// <summary>
-        /// 写盘用配置：Mock/Replay 不落盘为开机模式，固定写成 LiveMqtt。
+        /// 写盘用配置：Mock/Replay 不落盘为开机模式，固定写成 LiveWs。
         /// </summary>
         public UwbConfigData ExportConfigForDisk()
         {
             UwbConfigData data = ExportConfig();
             if (sourceMode == UwbSourceMode.Mock || sourceMode == UwbSourceMode.Replay)
-                data.sourceMode = UwbSourceMode.LiveMqtt.ToString();
+                data.sourceMode = UwbSourceMode.LiveWs.ToString();
             else
                 data.sourceMode = sourceMode.ToString();
             return data;
@@ -241,6 +280,8 @@ namespace LetsPiu.Character.Uwb
             if (applySourceMode)
                 sourceMode = UwbConfigFile.ParseMode(data.sourceMode, sourceMode);
 
+            if (!string.IsNullOrWhiteSpace(data.wsUrl))
+                wsUrl = data.wsUrl;
             mqttBrokerUrl = data.mqttBrokerUrl ?? mqttBrokerUrl;
             mqttTopic = data.mqttTopic ?? mqttTopic;
             mqttClientId = data.mqttClientId ?? "";
@@ -268,20 +309,224 @@ namespace LetsPiu.Character.Uwb
             replayRangeStart = data.replayRangeStart;
             replayRangeEnd = data.replayRangeEnd;
 
+            ApplyMapperFields(data, translatePlayers: !restart);
+
+            if (restart && isActiveAndEnabled)
+                RestartPipeline();
+        }
+
+        /// <summary>
+        /// 仅改对齐参数：热更新 mapper，并平移已有玩家/纠偏缓冲，不重连、不清场。
+        /// </summary>
+        public void ApplyAlignmentLive(float offsetX, float offsetY, float offsetZ, float yawDegrees)
+        {
             if (mapper == null)
                 mapper = new UwbCoordinateMapper();
-            mapper.offsetMeters = new Vector3(data.offsetX, data.offsetY, data.offsetZ);
+
+            var data = new UwbConfigData
+            {
+                offsetX = offsetX,
+                offsetY = offsetY,
+                offsetZ = offsetZ,
+                yawDegrees = yawDegrees,
+                scaleX = mapper.scale.x,
+                scaleY = mapper.scale.y,
+                scaleZ = mapper.scale.z,
+                flattenHeight = mapper.flattenHeight
+            };
+            ApplyMapperFields(data, translatePlayers: true);
+        }
+
+        /// <summary>
+        /// 连接/模式是否变化；仅对齐参数变化时返回 false，避免清场导致玩家消失。
+        /// </summary>
+        public bool NeedsPipelineRestart(UwbConfigData data, bool applySourceMode)
+        {
+            if (data == null)
+                return false;
+            if (data.enableUwb != enableUwb)
+                return true;
+            if (applySourceMode)
+            {
+                UwbSourceMode next = UwbConfigFile.ParseMode(data.sourceMode, sourceMode);
+                if (next != sourceMode)
+                    return true;
+            }
+
+            if (!string.IsNullOrWhiteSpace(data.wsUrl) &&
+                !string.Equals((data.wsUrl ?? "").Trim(), (wsUrl ?? "").Trim(), System.StringComparison.Ordinal))
+                return true;
+            if (!string.Equals((data.mqttBrokerUrl ?? "").Trim(), (mqttBrokerUrl ?? "").Trim(), System.StringComparison.Ordinal))
+                return true;
+            if (!string.Equals((data.mqttTopic ?? "").Trim(), (mqttTopic ?? "").Trim(), System.StringComparison.Ordinal))
+                return true;
+            if (!string.Equals((data.mqttClientId ?? "").Trim(), (mqttClientId ?? "").Trim(), System.StringComparison.Ordinal))
+                return true;
+            if (data.udpListenPort != udpListenPort)
+                return true;
+            if (!string.Equals((data.udpLocalAddress ?? "").Trim(), (udpLocalAddress ?? "").Trim(), System.StringComparison.Ordinal))
+                return true;
+
+            int wantMock = Mathf.Max(1, data.mockTagCount);
+            if (data.mockRosterCycle != mockRosterCycle)
+                return true;
+            if (!data.mockRosterCycle && wantMock != (_mockFixedTagCount > 0 ? _mockFixedTagCount : mockTagCount))
+                return true;
+            if (!Mathf.Approximately(data.mockAreaX, mockAreaX) || !Mathf.Approximately(data.mockAreaY, mockAreaY))
+                return true;
+            if (data.mockMoveSpeed > 0f && !Mathf.Approximately(data.mockMoveSpeed, mockMoveSpeed))
+                return true;
+            if (data.mockIntervalSec > 0f && !Mathf.Approximately(data.mockIntervalSec, mockIntervalSec))
+                return true;
+
+            if (!string.Equals((data.replayFilePath ?? "").Trim(), (replayFilePath ?? "").Trim(), System.StringComparison.Ordinal))
+                return true;
+            if (data.replayLoop != replayLoop)
+                return true;
+            if (data.replaySpeed > 0f && !Mathf.Approximately(data.replaySpeed, replaySpeed))
+                return true;
+            if (!Mathf.Approximately(data.replayRangeStart, replayRangeStart) ||
+                !Mathf.Approximately(data.replayRangeEnd, replayRangeEnd))
+                return true;
+
+            return false;
+        }
+
+        void ApplyMapperFields(UwbConfigData data, bool translatePlayers)
+        {
+            if (mapper == null)
+                mapper = new UwbCoordinateMapper();
+
+            Vector3 oldOffset = mapper.offsetMeters;
+            float oldYaw = mapper.yawDegrees;
+            Vector3 newOffset = new Vector3(data.offsetX, data.offsetY, data.offsetZ);
+
+            mapper.offsetMeters = newOffset;
+            mapper.yawDegrees = data.yawDegrees;
             mapper.scale = new Vector3(
                 data.scaleX == 0f ? 1f : data.scaleX,
                 data.scaleY == 0f ? 1f : data.scaleY,
                 data.scaleZ == 0f ? 1f : data.scaleZ);
             mapper.flattenHeight = data.flattenHeight;
 
-            if (restart && isActiveAndEnabled)
-                RestartPipeline();
+            if (!translatePlayers)
+                return;
+
+            // yaw 变了无法用平移补偿；只热改 offset 时平移场上物体
+            if (!Mathf.Approximately(oldYaw, data.yawDegrees))
+                return;
+
+            Vector3 venueDelta = newOffset - oldOffset;
+            if (venueDelta.sqrMagnitude < 1e-12f)
+                return;
+
+            VenueSpace space = sync != null && sync.space != null
+                ? sync.space
+                : GetComponent<VenueSpace>();
+            _bridge?.TranslateVenue(venueDelta, space);
+            if (sync != null && space != null)
+            {
+                Vector3 worldDelta = space.ToWorld(venueDelta) - space.ToWorld(Vector3.zero);
+                sync.TranslateAllWorld(worldDelta);
+            }
         }
 
         [ContextMenu("Restart Pipeline")]
+        /// <summary>
+        /// 网页同 WS 上 deviceAge≈0；若 Unity 连续多秒看到包时间戳落后数秒，重连清掉可能的陈旧流。
+        /// </summary>
+        void TickStaleStreamWatchdog(float dt)
+        {
+            if (_staleReconnectCooldown > 0f)
+                _staleReconnectCooldown -= dt;
+
+            if (_bridge == null || sourceMode != UwbSourceMode.LiveWs || !IsWsConnected || _ws == null)
+            {
+                _staleAgeHoldSec = 0f;
+                return;
+            }
+
+            // 墙钟 deviceAge 常因 IPS/本机时钟差偏大，不能当断线依据。
+            // 只在「连着但长时间收不到任何 Pos」时软重连。
+            int posCount = _ws.PosReceivedCount;
+            if (posCount != _staleWatchAccepted)
+            {
+                _staleWatchAccepted = posCount;
+                _staleAgeHoldSec = 0f;
+                return;
+            }
+
+            _staleAgeHoldSec += dt;
+            if (_staleAgeHoldSec < 8f || _staleReconnectCooldown > 0f)
+                return;
+
+            _staleAgeHoldSec = 0f;
+            _staleReconnectCooldown = 20f;
+            Debug.LogWarning("[UwbRuntime] 已连接但 8s 无 Pos，软重连 WebSocket（不清场）");
+            ReconnectLiveTransportSoft();
+        }
+
+        /// <summary>
+        /// 只重连传输层，保留场上玩家与标签绑定，避免「延迟变好后人都没了」。
+        /// </summary>
+        void ReconnectLiveTransportSoft()
+        {
+            if (sourceMode != UwbSourceMode.LiveWs &&
+                sourceMode != UwbSourceMode.LiveMqtt &&
+                sourceMode != UwbSourceMode.LiveUdp)
+                return;
+
+            if (_transport != null)
+            {
+                _transport.RawMessageReceived -= OnRawFromTransport;
+                if (_mqtt != null)
+                {
+                    _mqtt.Connected -= OnMqttConnected;
+                    _mqtt.ConnectFailed -= OnMqttConnectFailed;
+                }
+
+                if (_ws != null)
+                {
+                    _ws.Connected -= OnWsConnected;
+                    _ws.ConnectFailed -= OnWsConnectFailed;
+                }
+
+                _transport.Dispose();
+                _transport = null;
+                _mqtt = null;
+                _ws = null;
+            }
+
+            _bridge?.ResetFreshnessState();
+            _staleAgeHoldSec = 0f;
+            _staleWatchAccepted = -1;
+            _alertShown = false;
+            _transport = CreateTransport();
+            if (_transport == null)
+            {
+                Debug.LogWarning("[UwbRuntime] 软重连失败：无法创建传输");
+                return;
+            }
+
+            _mqtt = _transport as UwbMqttTransport;
+            if (_mqtt != null)
+            {
+                _mqtt.Connected += OnMqttConnected;
+                _mqtt.ConnectFailed += OnMqttConnectFailed;
+            }
+
+            _ws = _transport as UwbWsTransport;
+            if (_ws != null)
+            {
+                _ws.Connected += OnWsConnected;
+                _ws.ConnectFailed += OnWsConnectFailed;
+            }
+
+            _transport.RawMessageReceived += OnRawFromTransport;
+            _transport.Start();
+            Debug.Log("[UwbRuntime] soft reconnect transport started");
+        }
+
         public void RestartPipeline()
         {
             StopPipeline();
@@ -298,6 +543,62 @@ namespace LetsPiu.Character.Uwb
                 StartPipeline();
         }
 
+        /// <summary>
+        /// 仿真：清空场上位置后，用录制 jsonl 的 UWB raw 跑一遍完整纠偏回放（不循环）。
+        /// 不启用比分牌/射击 Mock，不写盘为开机模式。
+        /// </summary>
+        public bool StartSimulationOnce(string jsonlPath, float speed, out string error)
+        {
+            error = null;
+            if (!isActiveAndEnabled)
+            {
+                error = "UwbRuntime 未激活（请先进入场馆画面）";
+                return false;
+            }
+
+            if (sync == null)
+            {
+                error = "缺少 VenuePlayerSync";
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(jsonlPath) || !File.Exists(jsonlPath))
+            {
+                error = "请选择有效的录制文件";
+                return false;
+            }
+
+            if (!UwbReplayTransport.TryCountRawFrames(jsonlPath, out int frames) || frames <= 0)
+            {
+                error = "文件中没有可回放的 UWB raw 数据";
+                return false;
+            }
+
+            // 先清场再开跑，避免上一局残留位置
+            sync.ClearAllPlayers();
+            if (tagRegistry != null)
+            {
+                tagRegistry.bindings.Clear();
+                tagRegistry.Rebuild();
+            }
+
+            enableUwb = true;
+            enableCorrection = true;
+            sourceMode = UwbSourceMode.Replay;
+            replayFilePath = jsonlPath;
+            replayLoop = false;
+            replaySpeed = Mathf.Clamp(speed, 0.1f, 8f);
+            replayRangeStart = -1f;
+            replayRangeEnd = -1f;
+
+            ScoreCardBattleMockToggle.Apply(false);
+            RestartPipeline();
+            Debug.Log(
+                $"[UwbRuntime] simulation once frames={frames} speed={replaySpeed:0.##} " +
+                $"file={jsonlPath} sessionTrace={SessionTracePath ?? "(off)"}");
+            return true;
+        }
+
         void StartPipeline()
         {
             _alertShown = false;
@@ -307,14 +608,40 @@ namespace LetsPiu.Character.Uwb
                 return;
             }
 
-            // Mock/Replay 用 PushAll，名单外玩家会立刻移除
-            bool rosterMode = usePushAll ||
-                              sourceMode == UwbSourceMode.Mock ||
-                              sourceMode == UwbSourceMode.Replay;
+            // Mock 用 PushAll（名单外玩家立刻移除）；Replay 与真机同走逐包铺点，仿真才能复现真机回放
+            bool rosterMode = usePushAll || sourceMode == UwbSourceMode.Mock;
             _bridge = new UwbVenueBridge(sync, mapper, tagRegistry, rosterMode, pushAllInterval);
             SetupCorrection();
+            SetupRawMarkers();
+            SetupSessionTrace();
 
-            if (sourceMode == UwbSourceMode.LiveMqtt)
+            // 真机 / 仿真回放：统一表现延迟；Mock 仍短超时
+            if (sync != null)
+            {
+                bool livePos = sourceMode == UwbSourceMode.LiveWs ||
+                               sourceMode == UwbSourceMode.LiveMqtt ||
+                               sourceMode == UwbSourceMode.LiveUdp;
+                bool replayPos = sourceMode == UwbSourceMode.Replay;
+                if (livePos || replayPos)
+                {
+                    float delay = Mathf.Clamp(livePresentationDelaySec, 0.5f, 3f);
+                    sync.interpolationDelay = delay;
+                    _baseInterpolationDelay = delay;
+                    if (sync.removeAfterSeconds < 15f)
+                        sync.removeAfterSeconds = 30f;
+                }
+            }
+
+            if (sourceMode == UwbSourceMode.LiveWs)
+            {
+                if (!UwbWsTransport.TryParseUrl(wsUrl, out _))
+                {
+                    ShowServerAlert("请设置服务器", "未配置有效的 WebSocket 地址，请打开设置填写。");
+                    Debug.LogWarning("[UwbRuntime] WS 地址无效");
+                    return;
+                }
+            }
+            else if (sourceMode == UwbSourceMode.LiveMqtt)
             {
                 if (string.IsNullOrWhiteSpace(mqttBrokerUrl) ||
                     !UwbMqttTransport.TryParseBrokerUrl(mqttBrokerUrl, out _, out _, out _, out _))
@@ -325,11 +652,15 @@ namespace LetsPiu.Character.Uwb
                 }
             }
 
-            bool live = sourceMode == UwbSourceMode.LiveMqtt || sourceMode == UwbSourceMode.LiveUdp;
+            bool live = sourceMode == UwbSourceMode.LiveWs ||
+                        sourceMode == UwbSourceMode.LiveMqtt ||
+                        sourceMode == UwbSourceMode.LiveUdp;
             _transport = CreateTransport();
             if (_transport == null)
             {
-                if (sourceMode == UwbSourceMode.LiveMqtt)
+                if (sourceMode == UwbSourceMode.LiveWs)
+                    ShowServerAlert("请设置服务器", "无法创建 WebSocket 连接，请检查 IPS Tool 地址。");
+                else if (sourceMode == UwbSourceMode.LiveMqtt)
                     ShowServerAlert("请设置服务器", "无法创建 MQTT 连接，请检查服务器配置。");
                 else if (sourceMode == UwbSourceMode.Replay)
                     Debug.LogWarning("[UwbRuntime] Replay 无文件，不回放");
@@ -350,6 +681,13 @@ namespace LetsPiu.Character.Uwb
                 _mqtt.ConnectFailed += OnMqttConnectFailed;
             }
 
+            _ws = _transport as UwbWsTransport;
+            if (_ws != null)
+            {
+                _ws.Connected += OnWsConnected;
+                _ws.ConnectFailed += OnWsConnectFailed;
+            }
+
             _transport.RawMessageReceived += OnRawFromTransport;
             _transport.Start();
             // 钩子必须先于比分牌 Mock 启动：它一启动就会同步读取本场人数，晚了会拿到默认的 20 人
@@ -367,7 +705,9 @@ namespace LetsPiu.Character.Uwb
             // 定位 Mock 与当前模式比分牌 Mock 绑定启停（ActiveModeType，默认积分）
             ScoreCardBattleMockToggle.Apply(sourceMode == UwbSourceMode.Mock);
 
-            Debug.Log($"[UwbRuntime] started mode={sourceMode} record={(live ? _recorder?.FilePath : "off")}");
+            Debug.Log(
+                $"[UwbRuntime] started mode={sourceMode} record={(live ? _recorder?.FilePath : "off")} " +
+                $"sessionTrace={(_sessionTrace != null ? _sessionTrace.FilePath : "off")}");
         }
 
         /// <summary>本场人数：固定=手填；循环=10→20→40 并推进。</summary>
@@ -409,12 +749,18 @@ namespace LetsPiu.Character.Uwb
                 _transport = null;
             }
 
+            _bridge?.DisposeAids();
+            if (_bridge != null)
+                _bridge.SetSessionTrace(null);
             _bridge = null;
             // 先还原回放延迟，否则 SetupCorrection 会把「基础延迟+纠偏滞后」当成新的基础延迟，每换一次人数就多加一次滞后
             if (_corrector != null && sync != null)
                 sync.interpolationDelay = _baseInterpolationDelay;
             _corrector = null;
             _physGrid = null;
+            DestroyCorrectionGridView();
+            _sessionTrace?.Dispose();
+            _sessionTrace = null;
             _recorder?.Dispose();
             _recorder = null;
 
@@ -426,11 +772,12 @@ namespace LetsPiu.Character.Uwb
                 tagRegistry.Rebuild();
             }
 
-            bool rosterMode = usePushAll ||
-                              sourceMode == UwbSourceMode.Mock ||
-                              sourceMode == UwbSourceMode.Replay;
+            // Replay 与真机同走逐包铺点，仿真才能复现真机回放；Mock 用 PushAll
+            bool rosterMode = usePushAll || sourceMode == UwbSourceMode.Mock;
             _bridge = new UwbVenueBridge(sync, mapper, tagRegistry, rosterMode, pushAllInterval);
             SetupCorrection();
+            SetupRawMarkers();
+            SetupSessionTrace();
             _transport = CreateTransport();
             if (_transport == null)
                 return;
@@ -449,29 +796,124 @@ namespace LetsPiu.Character.Uwb
             if (_physGrid == null)
             {
                 _physGrid = UwbVenueWalkGrid.BuildForMap(
-                    space, mockAreaX, mockAreaY, correctionGridCell, Layer.Obstacles, CorrectionAgentRadiusM);
+                    space, mockAreaX, mockAreaY, correctionGridCell, Layer.Obstacles, CorrectionAgentRadiusM,
+                    Mathf.Max(0f, correctionObstructPadM));
             }
 
             return _physGrid;
         }
 
+        /// <summary>设置面板「显示纠偏网格」：打包后也可见，只在本次运行生效。</summary>
+        public bool CorrectionGridVisible
+        {
+            get => drawCorrectionGrid;
+            set
+            {
+                drawCorrectionGrid = value;
+                RefreshCorrectionGridView();
+            }
+        }
+
+        void RefreshCorrectionGridView()
+        {
+            DestroyCorrectionGridView();
+            if (!drawCorrectionGrid || _physGrid == null)
+                return;
+
+            VenueSpace space = sync != null && sync.space != null ? sync.space : GetComponent<VenueSpace>();
+            Mesh mesh = _physGrid.BuildDebugMesh(space);
+            if (mesh == null)
+                return;
+
+            Shader shader = Shader.Find("Sprites/Default");
+            if (shader == null)
+                shader = Shader.Find("UI/Default");
+            _gridViewGo = new GameObject("UwbCorrectionGridDebug");
+            _gridViewGo.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var rend = _gridViewGo.AddComponent<MeshRenderer>();
+            rend.sharedMaterial = new Material(shader);
+            rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            rend.receiveShadows = false;
+        }
+
+        void DestroyCorrectionGridView()
+        {
+            if (_gridViewGo == null)
+                return;
+            var filter = _gridViewGo.GetComponent<MeshFilter>();
+            var rend = _gridViewGo.GetComponent<MeshRenderer>();
+            if (filter != null && filter.sharedMesh != null)
+                Destroy(filter.sharedMesh);
+            if (rend != null && rend.sharedMaterial != null)
+                Destroy(rend.sharedMaterial);
+            Destroy(_gridViewGo);
+            _gridViewGo = null;
+        }
+
         void SetupCorrection()
         {
+            _corrector = null;
+            float delay = Mathf.Clamp(livePresentationDelaySec, 0.5f, 3f);
+            bool livePos = sourceMode == UwbSourceMode.LiveWs ||
+                           sourceMode == UwbSourceMode.LiveMqtt ||
+                           sourceMode == UwbSourceMode.LiveUdp;
+            bool replayPos = sourceMode == UwbSourceMode.Replay;
+            if (sync != null && (livePos || replayPos))
+            {
+                sync.interpolationDelay = delay;
+                _baseInterpolationDelay = delay;
+            }
+
             if (!enableCorrection)
+            {
+                _bridge?.SetCorrector(null, null);
+                Debug.Log($"[UwbRuntime] correction=off delay={delay:0.##}s");
                 return;
+            }
 
             VenueSpace space = sync.space != null ? sync.space : GetComponent<VenueSpace>();
             UwbVenueWalkGrid grid = GetPhysicalGrid(space);
             if (grid == null || !grid.Ready)
             {
+                _bridge?.SetCorrector(null, null);
                 Debug.LogWarning("[UwbRuntime] 纠偏网格不可用，本次不纠偏");
                 return;
             }
 
-            _corrector = new UwbPositionCorrector(grid, correctionLagFrames);
-            _baseInterpolationDelay = sync.interpolationDelay;
+            _corrector = new UwbPositionCorrector(grid, correctionLagFrames, delay);
             _bridge.SetCorrector(_corrector, correctionDebugDraw ? space : null);
-            Debug.Log($"[UwbRuntime] correction on lagFrames={correctionLagFrames} cell={grid.CellSize}");
+            RefreshCorrectionGridView();
+            Debug.Log($"[UwbRuntime] correction=on delay={delay:0.##}s cell={grid.CellSize}");
+        }
+
+        void SetupRawMarkers()
+        {
+            if (_bridge == null || !showRawPositionMarker)
+                return;
+            VenueSpace space = sync != null && sync.space != null
+                ? sync.space
+                : GetComponent<VenueSpace>();
+            if (space == null)
+            {
+                Debug.LogWarning("[UwbRuntime] 无 VenueSpace，无法显示原始位置标记");
+                return;
+            }
+
+            _bridge.SetRawMarkers(new UwbRawPositionMarkers(space));
+        }
+
+        void SetupSessionTrace()
+        {
+            _sessionTrace?.Dispose();
+            _sessionTrace = null;
+            if (!enableSessionTrace || _bridge == null)
+                return;
+
+            _sessionTrace = new UwbSessionTrace(
+                SessionTraceDirectory,
+                sourceMode.ToString(),
+                _corrector != null);
+            _bridge.SetSessionTrace(_sessionTrace);
         }
 
         void StopPipeline()
@@ -480,12 +922,21 @@ namespace LetsPiu.Character.Uwb
                 sync.interpolationDelay = _baseInterpolationDelay;
             _corrector = null;
             _physGrid = null;
+            DestroyCorrectionGridView();
+            _bridge?.DisposeAids();
 
             if (_mqtt != null)
             {
                 _mqtt.Connected -= OnMqttConnected;
                 _mqtt.ConnectFailed -= OnMqttConnectFailed;
                 _mqtt = null;
+            }
+
+            if (_ws != null)
+            {
+                _ws.Connected -= OnWsConnected;
+                _ws.ConnectFailed -= OnWsConnectFailed;
+                _ws = null;
             }
 
             if (_transport != null)
@@ -495,6 +946,10 @@ namespace LetsPiu.Character.Uwb
                 _transport = null;
             }
 
+            if (_bridge != null)
+                _bridge.SetSessionTrace(null);
+            _sessionTrace?.Dispose();
+            _sessionTrace = null;
             _recorder?.Dispose();
             _recorder = null;
             _bridge = null;
@@ -521,6 +976,18 @@ namespace LetsPiu.Character.Uwb
                 ShowServerAlert("服务器连接失败", "请设置服务器 / 服务器连接失败\n" + msg));
         }
 
+        void OnWsConnected()
+        {
+            Debug.Log("[UwbRuntime] WS connected");
+        }
+
+        void OnWsConnectFailed(string error)
+        {
+            string msg = string.IsNullOrEmpty(error) ? "无法连接 IPS WebSocket" : error;
+            UnityMainThread.Post(() =>
+                ShowServerAlert("服务器连接失败", "请设置服务器 / 服务器连接失败\n" + msg));
+        }
+
         void ShowServerAlert(string title, string body)
         {
             if (_alertShown)
@@ -536,6 +1003,12 @@ namespace LetsPiu.Character.Uwb
         {
             switch (sourceMode)
             {
+                case UwbSourceMode.LiveWs:
+                {
+                    if (!UwbWsTransport.TryParseUrl(wsUrl, out _))
+                        return null;
+                    return new UwbWsTransport(wsUrl);
+                }
                 case UwbSourceMode.LiveMqtt:
                 {
                     if (!UwbMqttTransport.TryParseBrokerUrl(mqttBrokerUrl, out string host, out int port,

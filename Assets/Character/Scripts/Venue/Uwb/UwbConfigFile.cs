@@ -7,18 +7,20 @@ namespace LetsPiu.Character.Uwb
 {
     /// <summary>
     /// 打包后可改的运行时配置，存在 persistentDataPath/uwb_config.json。
+    /// 字段默认值即出厂预制（与现场 uwb_config 对齐）；无本地文件时用这套。
     /// </summary>
     [Serializable]
     public class UwbConfigData
     {
         public bool enableUwb = true;
-        public string sourceMode = "LiveMqtt";
+        public string sourceMode = "LiveWs";
+        public string wsUrl = "ws://192.168.110.254:8080/api/v1/ws";
         public string mqttBrokerUrl = "mqtt://192.168.0.15:1883";
         public string mqttTopic = "ips/pos";
         public string mqttClientId = "";
         public int udpListenPort = 9000;
         public string udpLocalAddress = "";
-        public int mockTagCount = 20;
+        public int mockTagCount = 40;
         /// <summary>false=固定人数（mockTagCount）；true=每场按 10→20→40 循环。</summary>
         public bool mockRosterCycle = false;
         public float mockAreaX = 18f;
@@ -32,9 +34,12 @@ namespace LetsPiu.Character.Uwb
         public float replayRangeStart = -1f;
         /// <summary>回放时段终点（文件内 t 秒），&lt;0 表示文件尾</summary>
         public float replayRangeEnd = -1f;
-        public float offsetX;
-        public float offsetY;
-        public float offsetZ;
+        // 现场对齐预制：X 左右 / Z 前后 / Y 高度（贴地时无效）
+        public float offsetX = -9.1f;
+        public float offsetY = -30f;
+        public float offsetZ = 5.575f;
+        /// <summary>UWB→场馆水平面绕 Y 旋转（度），默认 -90。</summary>
+        public float yawDegrees = -90f;
         public float scaleX = 1f;
         public float scaleY = 1f;
         public float scaleZ = 1f;
@@ -48,6 +53,12 @@ namespace LetsPiu.Character.Uwb
         public static string Path =>
             System.IO.Path.Combine(Application.persistentDataPath, FileName);
 
+        /// <summary>代码内出厂默认（与 UwbConfigData 字段默认一致）。</summary>
+        public static UwbConfigData CreateBuiltInDefaults()
+        {
+            return new UwbConfigData();
+        }
+
         public static UwbConfigData LoadOrNull()
         {
             try
@@ -58,13 +69,23 @@ namespace LetsPiu.Character.Uwb
                 string json = File.ReadAllText(path);
                 if (string.IsNullOrWhiteSpace(json))
                     return null;
-                return JsonConvert.DeserializeObject<UwbConfigData>(json);
+                UwbConfigData data = JsonConvert.DeserializeObject<UwbConfigData>(json);
+                // 旧配置无 yawDegrees 时反序列化为 0，回落默认 -90
+                if (data != null && json.IndexOf("yawDegrees", StringComparison.OrdinalIgnoreCase) < 0)
+                    data.yawDegrees = -90f;
+                return data;
             }
             catch (Exception e)
             {
                 Debug.LogWarning("[UwbConfig] load fail: " + e.Message);
                 return null;
             }
+        }
+
+        /// <summary>有本地文件用本地；否则用代码预制默认。</summary>
+        public static UwbConfigData LoadOrDefault()
+        {
+            return LoadOrNull() ?? CreateBuiltInDefaults();
         }
 
         public static bool Save(UwbConfigData data)

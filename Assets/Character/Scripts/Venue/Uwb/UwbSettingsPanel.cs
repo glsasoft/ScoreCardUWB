@@ -7,7 +7,7 @@ namespace LetsPiu.Character.Uwb
 {
     /// <summary>
     /// UWB 设置面板。连点 2 次弹出。
-    /// 顶栏 Tab：0~3 为数据源模式（点「应用」才生效），4 为系统设置（预注册/清注册/帧率显示/退出）。
+    /// 顶栏 Tab：0~4 数据源（点「应用」），5 仿真（点「开始」跑一次），6 系统设置。
     /// </summary>
     [DisallowMultipleComponent]
     [DefaultExecutionOrder(200)]
@@ -20,7 +20,9 @@ namespace LetsPiu.Character.Uwb
         const float CloseWidth = 52f;
         const float Pad = 14f;
         const float TabHeight = 46f;
-        const int SystemTabIndex = 4;
+        const int ModeCount = 5;
+        const int SimTabIndex = 5;
+        const int SystemTabIndex = 6;
         const float WindowMaxWidth = 1320f;
         const string ShowFpsPrefKey = "UwbSettings_ShowFps";
         const float FpsRefreshSec = 0.5f;
@@ -73,12 +75,13 @@ namespace LetsPiu.Character.Uwb
         bool _dragging;
         Vector2 _dragGrab;
 
-        /// <summary>当前顶栏 Tab（0~3 模式编辑，4 系统设置）</summary>
+        /// <summary>当前顶栏 Tab（0~4 模式编辑，5 系统设置）</summary>
         int _editTab;
 
-        /// <summary>已生效模式索引 0~3</summary>
+        /// <summary>已生效模式索引 0~4</summary>
         int _appliedTab;
 
+        string _wsUrl = "ws://192.168.110.254:8080/api/v1/ws";
         string _mqttUrl = "";
         string _mqttTopic = "";
         string _mqttClientId = "";
@@ -97,11 +100,14 @@ namespace LetsPiu.Character.Uwb
         string _offsetX = "0";
         string _offsetY = "0";
         string _offsetZ = "0";
-        readonly string[] _modeNames = { "LiveMqtt", "LiveUdp", "Mock", "Replay" };
-        readonly string[] _modeLabels = { "真机MQTT", "真机UDP", "Mock", "Replay" };
-        readonly string[] _tabLabels = { "真机MQTT", "真机UDP", "Mock", "Replay", "系统设置" };
+        string _offsetStep = "0.1";
+        string _yawDegrees = "-90";
+        readonly string[] _modeNames = { "LiveWs", "LiveMqtt", "LiveUdp", "Mock", "Replay" };
+        readonly string[] _modeLabels = { "真机WS", "真机MQTT", "真机UDP", "Mock", "Replay" };
+        readonly string[] _tabLabels = { "真机WS", "真机MQTT", "真机UDP", "Mock", "Replay", "仿真", "系统设置" };
 
         bool IsSystemTab => _editTab == SystemTabIndex;
+        bool IsSimTab => _editTab == SimTabIndex;
 
         List<string> _dates = new List<string>();
         int _dateIndex;
@@ -110,6 +116,13 @@ namespace LetsPiu.Character.Uwb
         string _probeInfo = "";
         Vector2 _logScroll;
         bool _showLogBrowser;
+
+        List<UwbRecordFileInfo> _simFiles = new List<UwbRecordFileInfo>();
+        int _simFileIndex = -1;
+        string _simPath = "";
+        string _simSpeed = "1";
+        string _simProbe = "";
+        Vector2 _simScroll;
 
         bool _alertVisible;
         string _alertTitle = "";
@@ -268,15 +281,23 @@ namespace LetsPiu.Character.Uwb
             if (IsSystemTab)
             {
                 GUI.Label(new Rect(x0, y, innerW, 28f),
-                    "当前生效数据源: " + _modeLabels[Mathf.Clamp(_appliedTab, 0, 3)] + "　　本页为系统设置（无需点应用）",
+                    "当前生效数据源: " + _modeLabels[Mathf.Clamp(_appliedTab, 0, ModeCount - 1)] +
+                    "　　本页为系统设置（无需点应用）",
+                    _label);
+            }
+            else if (IsSimTab)
+            {
+                GUI.Label(new Rect(x0, y, innerW, 28f),
+                    "当前生效: " + _modeLabels[Mathf.Clamp(_appliedTab, 0, ModeCount - 1)] +
+                    "　　仿真：选日志后点「开始」跑一次（无射击/比分 Mock）",
                     _label);
             }
             else
             {
                 GUI.Label(
                     new Rect(x0, y, innerW, 28f),
-                    "当前生效: " + _modeLabels[Mathf.Clamp(_appliedTab, 0, 3)] +
-                    "　　编辑中: " + _modeLabels[Mathf.Clamp(_editTab, 0, 3)] +
+                    "当前生效: " + _modeLabels[Mathf.Clamp(_appliedTab, 0, ModeCount - 1)] +
+                    "　　编辑中: " + _modeLabels[Mathf.Clamp(_editTab, 0, ModeCount - 1)] +
                     "（点「应用」后切换）",
                     _label);
             }
@@ -300,11 +321,22 @@ namespace LetsPiu.Character.Uwb
             {
                 DrawSystemSettingsContent();
             }
+            else if (IsSimTab)
+            {
+                DrawSimContent();
+            }
             else
             {
                 switch (_editTab)
                 {
                     case 0:
+                        GUILayout.Label("真机 WebSocket（IPS Tool）", _title);
+                        GUILayout.Label("开机默认；应用后将持续使用此模式；自动按日录制。", _label);
+                        _wsUrl = LabeledField("WS URL", _wsUrl);
+                        GUILayout.Label("例: ws://192.168.110.254:8080/api/v1/ws", _label);
+                        GUILayout.Label("日志: " + GetRecordDir() + "/uwb_yyyyMMdd.jsonl", _label);
+                        break;
+                    case 1:
                         GUILayout.Label("真机 MQTT", _title);
                         GUILayout.Label("应用后将持续使用此模式；自动按日录制。", _label);
                         _mqttUrl = LabeledField("Broker URL", _mqttUrl);
@@ -312,14 +344,14 @@ namespace LetsPiu.Character.Uwb
                         _mqttClientId = LabeledField("ClientId(可空)", _mqttClientId);
                         GUILayout.Label("日志: " + GetRecordDir() + "/uwb_yyyyMMdd.jsonl", _label);
                         break;
-                    case 1:
+                    case 2:
                         GUILayout.Label("真机 UDP", _title);
                         GUILayout.Label("应用后将持续使用此模式；自动按日录制。", _label);
                         _udpPort = LabeledField("Listen Port", _udpPort);
                         _udpLocal = LabeledField("Local Address(可空)", _udpLocal);
                         GUILayout.Label("日志: " + GetRecordDir() + "/uwb_yyyyMMdd.jsonl", _label);
                         break;
-                    case 2:
+                    case 3:
                         GUILayout.Label("Mock", _title);
                         GUILayout.Label("应用后将持续使用此模式；不录制。", _label);
                         GUILayout.Label("人数模式", _label);
@@ -341,16 +373,19 @@ namespace LetsPiu.Character.Uwb
                         bool scoreMockOn = ScoreCardBattleMockToggle.IsEnabled != null && ScoreCardBattleMockToggle.IsEnabled();
                         GUILayout.Label(scoreMockOn ? "状态：已随定位 Mock 启动" : "状态：未启动（应用 Mock 后生效）", _label);
                         break;
-                    case 3:
+                    case 4:
                         DrawReplayContent();
                         break;
                 }
 
                 GUILayout.Space(12);
-                GUILayout.Label("坐标偏移(米)", _title);
-                _offsetX = LabeledField("Offset X", _offsetX);
-                _offsetY = LabeledField("Offset Y", _offsetY);
-                _offsetZ = LabeledField("Offset Z", _offsetZ);
+                GUILayout.Label("坐标对齐（只改标签，不转 3D 地图）", _title);
+                _yawDegrees = LabeledField("Yaw 度（UWB→场馆，默认-90）", _yawDegrees);
+                GUILayout.Label("水平面是 XZ：左右调 X，前后调 Z。Y 是高度，贴地开启时改了也不生效。", _label);
+                _offsetX = LabeledField("Offset X（水平左右）", _offsetX);
+                _offsetZ = LabeledField("Offset Z（水平前后）", _offsetZ);
+                _offsetY = LabeledField("Offset Y（高度，贴地时无效）", _offsetY);
+                DrawOffsetPad();
 
                 UwbRuntime runtime = FindRuntime();
                 if (runtime != null)
@@ -365,13 +400,21 @@ namespace LetsPiu.Character.Uwb
             GUILayout.EndScrollView();
             GUILayout.EndArea();
 
-            if (!IsSystemTab)
+            if (IsSimTab)
+            {
+                float btnH = 52f;
+                float yBtn = _windowRect.yMax - Pad - btnH;
+                Rect simRect = new Rect(x0, yBtn, innerW, btnH);
+                if (GUI.Button(simRect, "开始仿真（清场后跑一次所选日志）", _btn))
+                    StartSimulationOnce();
+            }
+            else if (!IsSystemTab)
             {
                 float btnH = 52f;
                 float yBtn = _windowRect.yMax - Pad - btnH;
                 Rect applyRect = new Rect(x0, yBtn, innerW, btnH);
                 if (GUI.Button(applyRect,
-                        "应用（切换到「" + _modeLabels[Mathf.Clamp(_editTab, 0, 3)] + "」并保存）", _btn))
+                        "应用（切换到「" + _modeLabels[Mathf.Clamp(_editTab, 0, ModeCount - 1)] + "」并保存）", _btn))
                     ApplyAndSave();
             }
         }
@@ -470,13 +513,13 @@ namespace LetsPiu.Character.Uwb
             {
                 Rect r = new Rect(area.x + i * (w + gap), area.y, w, area.height);
                 GUIStyle style = _tabIdle;
-                if (i < 4 && i == _appliedTab)
+                if (i < ModeCount && i == _appliedTab)
                     style = _tabApplied;
                 else if (i == _editTab)
                     style = _tabEdit;
 
                 string text = _tabLabels[i];
-                if (i < 4 && i == _appliedTab)
+                if (i < ModeCount && i == _appliedTab)
                     text = "● " + text;
 
                 if (GUI.Button(r, text, style))
@@ -490,10 +533,168 @@ namespace LetsPiu.Character.Uwb
                     _confirmClearRegister = false;
                     if (i == SystemTabIndex)
                         _status = "";
+                    else if (i == SimTabIndex)
+                    {
+                        _status = "仿真：选择日志后点底部「开始」";
+                        RefreshSimFileList();
+                    }
                     else
                         _status = "编辑: " + _modeLabels[i] + "（尚未应用）";
                 }
             }
+        }
+
+        void DrawSimContent()
+        {
+            GUILayout.Label("纠偏仿真", _title);
+            GUILayout.Label(
+                "只回放录制里的 UWB raw → 完整纠偏链路。不开射击/比分 Mock。点开始：清场→跑一次→自动关设置页。",
+                _label);
+            GUILayout.Label(
+                "会新建分析日志 sessions/uwb_session_*.jsonl（含 raw+纠偏 pose），便于对比优化。",
+                _label);
+            GUILayout.Label("目录: " + GetRecordDir() + " 及 sessions/", _label);
+
+            UwbRuntime gridRuntime = FindRuntime();
+            if (gridRuntime != null)
+            {
+                bool showGrid = gridRuntime.CorrectionGridVisible;
+                bool before = showGrid;
+                DrawToggle("显示纠偏网格", ref showGrid);
+                if (showGrid != before)
+                {
+                    gridRuntime.CorrectionGridVisible = showGrid;
+                    _status = showGrid
+                        ? "已显示纠偏网格：红=不可走，绿=主可走区，其他颜色=孤立区（本次运行有效）"
+                        : "已隐藏纠偏网格";
+                }
+            }
+
+            _simSpeed = LabeledField("回放速度（1=实时）", _simSpeed);
+
+            if (string.IsNullOrEmpty(_simPath) || !File.Exists(_simPath))
+                GUILayout.Label("未选择文件。", _label);
+            else
+                GUILayout.Label("已选: " + _simPath, _label);
+
+            if (!string.IsNullOrEmpty(_simProbe))
+                GUILayout.Label(_simProbe, _label);
+
+            GUILayout.Space(8);
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("刷新文件列表", _btn, GUILayout.Height(40)))
+                RefreshSimFileList();
+            GUILayout.EndHorizontal();
+
+            if (_simFiles.Count == 0)
+            {
+                GUILayout.Label("暂无录制/会话文件。请先用真机跑一段生成 jsonl。", _label);
+                return;
+            }
+
+            GUILayout.Label("点击选中文件（按修改时间新→旧）", _label);
+            _simScroll = GUILayout.BeginScrollView(_simScroll, GUILayout.Height(260));
+            for (int i = 0; i < _simFiles.Count; i++)
+            {
+                UwbRecordFileInfo f = _simFiles[i];
+                string kind = f.fileName != null &&
+                              f.fileName.StartsWith("uwb_session_", System.StringComparison.OrdinalIgnoreCase)
+                    ? "session"
+                    : "daily";
+                string label =
+                    $"[{kind}] {f.fileName}  ({f.sizeBytes / 1024f:0.#} KB)  {f.lastWrite:MM-dd HH:mm:ss}";
+                GUIStyle style = i == _simFileIndex ? _selectedBtn : _btn;
+                if (GUILayout.Button(label, style, GUILayout.Height(38)))
+                {
+                    _simFileIndex = i;
+                    _simPath = f.path;
+                    ProbeSimFile();
+                    _status = "已选仿真文件，点底部「开始仿真」";
+                }
+            }
+
+            GUILayout.EndScrollView();
+
+            UwbRuntime runtime = FindRuntime();
+            if (runtime != null)
+            {
+                GUILayout.Space(8);
+                GUILayout.Label(
+                    $"运行状态: mode={runtime.ActiveMode} accepted={runtime.AcceptedCount} tags={runtime.TrackedTags}",
+                    _label);
+            }
+            else
+            {
+                GUILayout.Label("当前不在场馆画面：请进入带 UwbRuntime 的场景后再开始仿真。", _label);
+            }
+        }
+
+        void RefreshSimFileList()
+        {
+            _simFiles = UwbRecordStore.ListAllSimFiles(GetRecordDir());
+            _simFileIndex = -1;
+            for (int i = 0; i < _simFiles.Count; i++)
+            {
+                if (!string.IsNullOrEmpty(_simPath) &&
+                    string.Equals(_simFiles[i].path, _simPath, System.StringComparison.OrdinalIgnoreCase))
+                {
+                    _simFileIndex = i;
+                    ProbeSimFile();
+                    break;
+                }
+            }
+        }
+
+        void ProbeSimFile()
+        {
+            _simProbe = "";
+            if (string.IsNullOrEmpty(_simPath) || !File.Exists(_simPath))
+                return;
+
+            if (UwbRecordStore.TryProbeTimeRange(_simPath, out double minT, out double maxT, out int lines))
+            {
+                _simProbe =
+                    $"raw 帧约 {lines}，时长 {UwbRecordStore.FormatDuration(maxT - minT)}（t {minT:0.##}~{maxT:0.##}）";
+            }
+            else if (UwbReplayTransport.TryCountRawFrames(_simPath, out int n) && n > 0)
+            {
+                _simProbe = $"raw 帧 {n}";
+            }
+            else
+            {
+                _simProbe = "无法解析该文件中的 UWB raw";
+            }
+        }
+
+        void StartSimulationOnce()
+        {
+            if (string.IsNullOrEmpty(_simPath) || !File.Exists(_simPath))
+            {
+                _status = "请先选择录制/会话 jsonl";
+                return;
+            }
+
+            UwbRuntime runtime = FindRuntime();
+            if (runtime == null)
+            {
+                _status = "请先进入场馆画面（需要 UwbRuntime）";
+                return;
+            }
+
+            float speed = Mathf.Clamp(ParseFloat(_simSpeed, 1f), 0.1f, 8f);
+            if (!runtime.StartSimulationOnce(_simPath, speed, out string error))
+            {
+                _status = error ?? "仿真启动失败";
+                ShowAlert("仿真失败", _status);
+                return;
+            }
+
+            _appliedTab = 4; // Replay 作为底层数据源
+            string trace = runtime.SessionTracePath;
+            _status = string.IsNullOrEmpty(trace)
+                ? $"仿真已开始（×{speed:0.##}）"
+                : $"仿真已开始（×{speed:0.##}）日志: {Path.GetFileName(trace)}";
+            Close(); // 关掉设置页，方便直接看场上效果
         }
 
         void DrawReplayContent()
@@ -725,9 +926,12 @@ namespace LetsPiu.Character.Uwb
 
         void ApplyDataToUi(UwbConfigData d)
         {
-            UwbSourceMode mode = UwbConfigFile.ParseMode(d.sourceMode, UwbSourceMode.Mock);
+            UwbSourceMode mode = UwbConfigFile.ParseMode(d.sourceMode, UwbSourceMode.LiveWs);
             _appliedTab = ModeToIndex(mode);
             _editTab = _appliedTab;
+            _wsUrl = string.IsNullOrWhiteSpace(d.wsUrl)
+                ? "ws://192.168.110.254:8080/api/v1/ws"
+                : d.wsUrl;
             _mqttUrl = d.mqttBrokerUrl ?? "";
             _mqttTopic = d.mqttTopic ?? "";
             _mqttClientId = d.mqttClientId ?? "";
@@ -744,23 +948,24 @@ namespace LetsPiu.Character.Uwb
             _offsetX = d.offsetX.ToString("0.###");
             _offsetY = d.offsetY.ToString("0.###");
             _offsetZ = d.offsetZ.ToString("0.###");
+            _yawDegrees = d.yawDegrees.ToString("0.###");
             if (!string.IsNullOrEmpty(_replayPath) && File.Exists(_replayPath))
                 ProbeSelectedFile();
         }
 
         void ApplyAndSave()
         {
-            if (IsSystemTab)
+            if (IsSystemTab || IsSimTab)
                 return;
 
-            if (_editTab == 3 && (string.IsNullOrEmpty(_replayPath) || !File.Exists(_replayPath)))
+            if (_editTab == 4 && (string.IsNullOrEmpty(_replayPath) || !File.Exists(_replayPath)))
             {
                 _status = "Replay 需要先选中日志文件";
                 return;
             }
 
             var data = BuildDataFromUi();
-            data.sourceMode = _modeNames[Mathf.Clamp(_editTab, 0, 3)];
+            data.sourceMode = _modeNames[Mathf.Clamp(_editTab, 0, ModeCount - 1)];
 
             UwbRuntime runtime = FindRuntime();
             if (runtime == null)
@@ -769,20 +974,76 @@ namespace LetsPiu.Character.Uwb
                 var disk = CloneForDisk(data);
                 UwbConfigFile.Save(disk);
                 _appliedTab = _editTab;
-                _status = "已保存连接配置；下次启动仍自动连 MQTT";
+                _status = "已保存连接配置；下次启动仍自动连 WS";
                 return;
             }
 
-            // 会话内切换到所选模式（含 Mock/Replay）
-            runtime.ApplyConfig(data, restart: true, applySourceMode: true);
+            bool needRestart = runtime.NeedsPipelineRestart(data, applySourceMode: true);
+            runtime.ApplyConfig(data, restart: needRestart, applySourceMode: true);
             _appliedTab = _editTab;
 
             // 写盘：Mock/Replay 不作为开机默认
             UwbConfigFile.Save(runtime.ExportConfigForDisk());
-            if (_editTab == 2 || _editTab == 3)
-                _status = "已切换到 " + _modeLabels[_appliedTab] + "（仅本次运行；重启后仍自动连 MQTT）";
+            if (!needRestart)
+                _status = "已热更新对齐并保存（未重连）";
+            else if (_editTab == 3 || _editTab == 4)
+                _status = "已切换到 " + _modeLabels[_appliedTab] + "（仅本次运行；重启后仍自动连 WS）";
             else
                 _status = "已切换并保存: " + _modeLabels[_appliedTab];
+        }
+
+        void DrawOffsetPad()
+        {
+            GUILayout.Space(8);
+            GUILayout.Label("偏移微调（点击即时生效，不重连）", _title);
+            _offsetStep = LabeledField("步进（米）", _offsetStep);
+            float step = Mathf.Max(0.01f, ParseFloat(_offsetStep, 0.1f));
+
+            float btn = 44f;
+            GUILayout.BeginHorizontal();
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("上 Z+", _btn, GUILayout.Width(btn * 1.4f), GUILayout.Height(btn)))
+                NudgeOffset(0f, step);
+            GUILayout.FlexibleSpace();
+            GUILayout.EndHorizontal();
+
+            GUILayout.BeginHorizontal();
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("左 X-", _btn, GUILayout.Width(btn * 1.4f), GUILayout.Height(btn)))
+                NudgeOffset(-step, 0f);
+            GUILayout.Space(8);
+            if (GUILayout.Button("右 X+", _btn, GUILayout.Width(btn * 1.4f), GUILayout.Height(btn)))
+                NudgeOffset(step, 0f);
+            GUILayout.FlexibleSpace();
+            GUILayout.EndHorizontal();
+
+            GUILayout.BeginHorizontal();
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("下 Z-", _btn, GUILayout.Width(btn * 1.4f), GUILayout.Height(btn)))
+                NudgeOffset(0f, -step);
+            GUILayout.FlexibleSpace();
+            GUILayout.EndHorizontal();
+        }
+
+        void NudgeOffset(float dx, float dz)
+        {
+            float x = ParseFloat(_offsetX, 0f) + dx;
+            float y = ParseFloat(_offsetY, 0f);
+            float z = ParseFloat(_offsetZ, 0f) + dz;
+            _offsetX = x.ToString("0.###", CultureInfo.InvariantCulture);
+            _offsetZ = z.ToString("0.###", CultureInfo.InvariantCulture);
+
+            UwbRuntime runtime = FindRuntime();
+            if (runtime == null)
+            {
+                _status = $"偏移 X={_offsetX} Z={_offsetZ}（当前无 Runtime，点应用写盘）";
+                return;
+            }
+
+            float yaw = ParseFloat(_yawDegrees, -90f);
+            runtime.ApplyAlignmentLive(x, y, z, yaw);
+            UwbConfigFile.Save(runtime.ExportConfigForDisk());
+            _status = $"偏移已热更新 X={_offsetX} Z={_offsetZ}";
         }
 
         static UwbConfigData CloneForDisk(UwbConfigData data)
@@ -792,7 +1053,7 @@ namespace LetsPiu.Character.Uwb
             string mode = data.sourceMode;
             if (string.Equals(mode, "Mock", System.StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(mode, "Replay", System.StringComparison.OrdinalIgnoreCase))
-                mode = "LiveMqtt";
+                mode = "LiveWs";
             data.sourceMode = mode;
             return data;
         }
@@ -831,7 +1092,8 @@ namespace LetsPiu.Character.Uwb
             return new UwbConfigData
             {
                 enableUwb = true,
-                sourceMode = _modeNames[Mathf.Clamp(_editTab, 0, 3)],
+                sourceMode = _modeNames[Mathf.Clamp(_editTab, 0, ModeCount - 1)],
+                wsUrl = (_wsUrl ?? "").Trim(),
                 mqttBrokerUrl = (_mqttUrl ?? "").Trim(),
                 mqttTopic = (_mqttTopic ?? "").Trim(),
                 mqttClientId = (_mqttClientId ?? "").Trim(),
@@ -851,6 +1113,7 @@ namespace LetsPiu.Character.Uwb
                 offsetX = ParseFloat(_offsetX, 0f),
                 offsetY = ParseFloat(_offsetY, 0f),
                 offsetZ = ParseFloat(_offsetZ, 0f),
+                yawDegrees = ParseFloat(_yawDegrees, -90f),
                 scaleX = 1f,
                 scaleY = 1f,
                 scaleZ = 1f,
@@ -867,11 +1130,12 @@ namespace LetsPiu.Character.Uwb
         {
             switch (mode)
             {
-                case UwbSourceMode.LiveMqtt: return 0;
-                case UwbSourceMode.LiveUdp: return 1;
-                case UwbSourceMode.Mock: return 2;
-                case UwbSourceMode.Replay: return 3;
-                default: return 2;
+                case UwbSourceMode.LiveWs: return 0;
+                case UwbSourceMode.LiveMqtt: return 1;
+                case UwbSourceMode.LiveUdp: return 2;
+                case UwbSourceMode.Mock: return 3;
+                case UwbSourceMode.Replay: return 4;
+                default: return 0;
             }
         }
 

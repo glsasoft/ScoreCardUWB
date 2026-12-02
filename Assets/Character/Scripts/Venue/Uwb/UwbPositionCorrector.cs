@@ -4,97 +4,103 @@ using UnityEngine;
 namespace LetsPiu.Character.Uwb
 {
     /// <summary>
-    /// 渲染前的位置纠偏：定长滞后窗口里做地图匹配。
-    /// 窗口内原始点干净（可走、相邻点直线可走、步长合理）时原样输出，不引入任何抖动；
-    /// 出现穿墙跳变/穿墙角时，才在可走候选点上做 Viterbi：相邻帧候选必须直线可走，
-    /// 代价 = 截断的离原始点距离 + 步长 + 加速度（二阶差分），所以输出沿原前进方向平滑，
-    /// 不会跟着墙对面的离群点跑，也不会削墙角。
-    /// 只依赖 UwbVenueWalkGrid 的可走性，不含地图专用参数。
+    /// 几何纠偏，按 raw 时间（秒）推进：
+    /// - 飞点门限：速度超过 SpikeSpeed 的跳点先挂起，持续一段时间才接受
+    /// - 抗抖：站立 StillRadius 内钉住；走动时沿前进方向快跟、横向慢跟
+    /// - raw 可走 → 直跟；进墙 → 投影到当前连通区最近可走点
+    /// - 直线穿墙 → 沿最短路推进，速度 = max(raw 速度×绕路比, 落后量/CatchUpSec)，上限 MaxCatchSpeed
+    /// - raw 长时间落在别的连通区（无路可走）→ 直接跳过去
     /// </summary>
     public sealed class UwbPositionCorrector
     {
-        const int LatticeHalf = 4;
-        const int PredictHalf = 2;
-        const int MaxCandidates =
-            (LatticeHalf * 2 + 1) * (LatticeHalf * 2 + 1) + (PredictHalf * 2 + 1) * (PredictHalf * 2 + 1);
-        const float CandidateRadiusM = 1.2f;
-        const float PredictRadiusM = 0.6f;
-        const float FallbackRadiusM = 2.4f;
-        const float EmissionSigmaM = 0.35f;
-        const float EmissionWeight = 1f / (2f * EmissionSigmaM * EmissionSigmaM);
-        const float EmissionCapM = 0.4f;
-        const float StepWeight = 0.3f;
-        const float SpeedPenaltyWeight = 40f;
-        const float AccelWeight = 25f;
-        const float MaxSpeedMps = 3.5f;
-        const float StepSlackM = 0.1f;
-        const float ResetGapSec = 3f;
-        const float OffsetTauSec = 1.2f;
-        const float MaxOutputSpeedMps = 2f;
-        const float ChaseSpeedMps = 1.9f;
-        const float ChaseDoneM = 0.15f;
-        const int CleanHorizonFrames = 3;
-        const float ReacquireDistM = 1.2f;
-        const int ReacquireFrames = 4;
-        const float MaxVelMps = 2.8f;
-        // 每个玩家每包都会更新一次，增益要小：单次掉帧不能让全场的回放延迟跟着跳
-        const float AvgDtGain = 0.003f;
+        const float LogSnapJumpM = 0.5f;
+        const float PathSampleStepM = 0.35f;
+        const float MaxPathMeters = 10f;
 
-        sealed class Frame
-        {
-            public double time;
-            public Vector2 raw;
-            public float height;
-            public float yaw;
-            public bool clean;
-            public int count;
-            public readonly Vector2[] pos = new Vector2[MaxCandidates];
-            public readonly float[] emit = new float[MaxCandidates];
-            public readonly float[] cost = new float[MaxCandidates];
-            public readonly int[] back = new int[MaxCandidates];
-        }
+        const float SpikeSpeed = 7f;
+        const float SpikeMinM = 0.8f;
+        const float SpikeClusterM = 1.5f;
+        const float SpikeConfirmSec = 0.25f;
+
+        // 站立：离锚点 StillRadius 内钉住；最近 StillWindowSec 内净位移与散布都小才判回站立
+        const float StillRadiusM = 0.5f;
+        const float StillWindowSec = 1f;
+        const float StillNetM = 0.35f;
+        const float StillSpreadM = 0.35f;
+        const float VelWindowSec = 0.4f;
+        const float AlongTauSec = 0.08f;
+        const float LateralTauSec = 0.4f;
+        const float SlowTauSec = 0.2f;
+
+        const float MaxDirectSpeed = 12f;
+        const float CatchUpSec = 0.6f;
+        const float MaxCatchSpeed = 10f;
+        const float OtherComponentJumpSec = 0.8f;
+
+        // 绕路超过 max(LongDetourMinM, 直线×LongDetourRatio) 视为长绕：先等 LongDetourWaitSec
+        const float LongDetourMinM = 3f;
+        const float LongDetourRatio = 2.5f;
+        const float LongDetourWaitSec = 1.5f;
+        // 直线上不可走总长不超过此值才允许直穿；墙按「厚度 + 2×人体半径 0.15m」被堵，取 0.35m 避免穿过实墙
+        const float ThinObstacleM = 0.35f;
+
+        const int StickyRays = 16;
+        const float StickyStepM = 0.25f;
+        const float StickySlackM = 0.6f;
 
         sealed class Track
         {
-            public readonly List<Frame> window = new List<Frame>(8);
-            public readonly Stack<Frame> pool = new Stack<Frame>(8);
-            public bool hasAnchor;
+            public Vector2 lastOut;
+            public bool hasLast;
+            public double lastTime;
+            public bool hasTime;
+
+            public Vector2 acceptedRaw;
+            public double acceptedTime;
+            public bool hasAccepted;
+            public Vector2 pendingRaw;
+            public double pendingSince;
+            public bool hasPending;
+
+            public Vector2 smooth;
             public Vector2 anchor;
-            public bool hasAnchor2;
-            public Vector2 anchor2;
-            public double anchorTime;
-            public bool hasVel;
             public Vector2 vel;
-            public int farFrames;
-            public Vector2 offset;
-            public bool chasing;
-            public Vector2 chasePos;
-            public readonly List<Vector2> chasePath = new List<Vector2>(64);
-            public bool hasPrevRaw;
-            public Vector2 prevRaw;
-            public double prevRawTime;
-            public double lastTime = double.NegativeInfinity;
+            public bool hasSmooth;
+            public bool moving;
+            public readonly List<double> histTime = new List<double>(64);
+            public readonly List<Vector2> histPos = new List<Vector2>(64);
+
+            public double otherCompSince = -1d;
+            public double waitSince = -1d;
         }
 
         readonly UwbVenueWalkGrid _grid;
-        readonly int _lag;
         readonly Dictionary<int, Track> _tracks = new Dictionary<int, Track>(64);
-        float _avgDt = 0.1f;
+        readonly List<Vector2> _pathScratch = new List<Vector2>(64);
+        readonly List<Vector3> _waypointScratch = new List<Vector3>(32);
 
         public int Outputs { get; private set; }
         public int ViterbiRuns { get; private set; }
         public int Moved { get; private set; }
         public int Breaks { get; private set; }
         public int Reacquires { get; private set; }
+        public int SideFlipBlocked { get; private set; }
+        public int SegmentBlocked { get; private set; }
+        public int PathDetours { get; private set; }
+        public int SpikeHeld { get; private set; }
+        public int SpikeAccepted { get; private set; }
+        public int CompJumps { get; private set; }
+        public int ThinCrossings { get; private set; }
+        public int LongDetourHolds { get; private set; }
         public float MaxDisplacement { get; private set; }
         public double SumDisplacement { get; private set; }
+        public float LagSeconds { get; private set; }
 
-        public float LagSeconds => _lag * _avgDt;
-
-        public UwbPositionCorrector(UwbVenueWalkGrid grid, int lagFrames)
+        public UwbPositionCorrector(UwbVenueWalkGrid grid, int lagFrames, float presentationDelaySec = 2f)
         {
             _grid = grid;
-            _lag = Mathf.Max(1, lagFrames);
+            _ = lagFrames;
+            LagSeconds = Mathf.Clamp(presentationDelaySec, 0.5f, 3f);
         }
 
         public void ResetStats()
@@ -104,14 +110,100 @@ namespace LetsPiu.Character.Uwb
             Moved = 0;
             Breaks = 0;
             Reacquires = 0;
+            SideFlipBlocked = 0;
+            SegmentBlocked = 0;
+            PathDetours = 0;
+            SpikeHeld = 0;
+            SpikeAccepted = 0;
+            CompJumps = 0;
+            ThinCrossings = 0;
+            LongDetourHolds = 0;
             MaxDisplacement = 0f;
             SumDisplacement = 0d;
         }
 
-        /// <summary>
-        /// 送入一个原始点（场馆坐标，地面为 x、z）。窗口攒够 lagFrames 帧后，
-        /// 每送入一帧就输出滞后 lagFrames 帧的纠偏结果（含该帧原始点 outRaw）；输出前返回 false。
-        /// </summary>
+        public void TranslateVenue(Vector3 venueDelta)
+        {
+            Vector2 xz = new Vector2(venueDelta.x, venueDelta.z);
+            if (xz.sqrMagnitude < 1e-12f)
+                return;
+            foreach (Track t in _tracks.Values)
+            {
+                t.lastOut += xz;
+                t.acceptedRaw += xz;
+                t.pendingRaw += xz;
+                t.smooth += xz;
+                t.anchor += xz;
+                for (int i = 0; i < t.histPos.Count; i++)
+                    t.histPos[i] += xz;
+            }
+        }
+
+        public bool Submit(
+            int playerId,
+            double time,
+            Vector3 venuePos,
+            float yaw,
+            out Vector3 outPos,
+            out float outYaw,
+            out double outTime,
+            out Vector3 outRaw,
+            List<Vector3> waypoints)
+        {
+            outRaw = venuePos;
+            outYaw = yaw;
+            outTime = time;
+            waypoints?.Clear();
+
+            if (!_tracks.TryGetValue(playerId, out Track t))
+            {
+                t = new Track();
+                _tracks.Add(playerId, t);
+            }
+
+            float dt = t.hasTime ? Mathf.Clamp((float)(time - t.lastTime), 0.005f, 0.3f) : 0.02f;
+            t.lastTime = time;
+            t.hasTime = true;
+
+            Vector2 raw = new Vector2(venuePos.x, venuePos.z);
+            string mode = "raw";
+
+            Vector2 gated = GateSpike(t, raw, time, dt, ref mode);
+            Vector2 filtered = Smooth(t, gated, time, dt, ref mode);
+            float speed = t.vel.magnitude;
+
+            Vector2 ideal = filtered;
+            if (_grid != null && _grid.Ready)
+            {
+                ideal = ChooseIdeal(t, filtered, time, out bool forceJump, ref mode);
+                if (t.hasLast && !forceJump)
+                    ideal = FollowOrDetour(t, time, t.lastOut, ideal, dt, speed, waypoints, ref mode);
+            }
+
+            float disp = Vector2.Distance(ideal, raw);
+            float step = t.hasLast ? Vector2.Distance(ideal, t.lastOut) : 0f;
+            Outputs++;
+            SumDisplacement += disp;
+            if (disp > 0.3f)
+                Moved++;
+            if (disp > MaxDisplacement)
+                MaxDisplacement = disp;
+
+            if (step >= LogSnapJumpM)
+            {
+                Debug.LogWarning(
+                    $"[UwbCorrectSnap] id={playerId} mode={mode} " +
+                    $"raw=({raw.x:0.##},{raw.y:0.##}) out=({ideal.x:0.##},{ideal.y:0.##}) " +
+                    $"shift={disp:0.###}m step={step:0.###}m dt={dt:0.###}s spd={speed:0.##} " +
+                    $"wp={(waypoints != null ? waypoints.Count : 0)}");
+            }
+
+            t.lastOut = ideal;
+            t.hasLast = true;
+            outPos = new Vector3(ideal.x, venuePos.y, ideal.y);
+            return true;
+        }
+
         public bool Submit(
             int playerId,
             double time,
@@ -122,450 +214,478 @@ namespace LetsPiu.Character.Uwb
             out double outTime,
             out Vector3 outRaw)
         {
-            outPos = default;
-            outYaw = 0f;
-            outTime = 0d;
-            outRaw = default;
+            _waypointScratch.Clear();
+            return Submit(playerId, time, venuePos, yaw,
+                out outPos, out outYaw, out outTime, out outRaw, _waypointScratch);
+        }
 
-            if (!_tracks.TryGetValue(playerId, out Track t))
+        Vector2 GateSpike(Track t, Vector2 raw, double time, float dt, ref string mode)
+        {
+            if (!t.hasAccepted)
             {
-                t = new Track();
-                _tracks.Add(playerId, t);
+                Accept(t, raw, time);
+                return raw;
             }
 
-            double dt = time - t.lastTime;
-            if (dt <= 0d || dt > ResetGapSec)
-                ResetTrack(t);
+            float dist = Vector2.Distance(raw, t.acceptedRaw);
+            float elapsed = Mathf.Max((float)(time - t.acceptedTime), dt);
+            if (dist <= SpikeMinM || dist / elapsed <= SpikeSpeed)
+            {
+                Accept(t, raw, time);
+                return raw;
+            }
+
+            if (!t.hasPending || Vector2.Distance(raw, t.pendingRaw) > SpikeClusterM)
+            {
+                t.pendingRaw = raw;
+                t.pendingSince = time;
+                t.hasPending = true;
+            }
             else
-                _avgDt = Mathf.Lerp(_avgDt, Mathf.Clamp((float)dt, 0.02f, 0.5f), AvgDtGain);
-            t.lastTime = time;
+            {
+                t.pendingRaw = raw;
+                if (time - t.pendingSince >= SpikeConfirmSec)
+                {
+                    SpikeAccepted++;
+                    mode = "spikeOk";
+                    Accept(t, raw, time);
+                    return raw;
+                }
+            }
 
-            Frame f = t.pool.Count > 0 ? t.pool.Pop() : new Frame();
-            f.time = time;
-            f.raw = new Vector2(venuePos.x, venuePos.z);
-            f.height = venuePos.y;
-            f.yaw = yaw;
-            f.clean = IsRawClean(t, f);
-            t.prevRaw = f.raw;
-            t.prevRawTime = time;
-            t.hasPrevRaw = true;
-            t.window.Add(f);
+            SpikeHeld++;
+            mode = "spikeHold";
+            return t.acceptedRaw;
+        }
 
-            if (t.window.Count <= _lag)
+        static void Accept(Track t, Vector2 raw, double time)
+        {
+            t.acceptedRaw = raw;
+            t.acceptedTime = time;
+            t.hasAccepted = true;
+            t.hasPending = false;
+        }
+
+        Vector2 Smooth(Track t, Vector2 p, double time, float dt, ref string mode)
+        {
+            t.histTime.Add(time);
+            t.histPos.Add(p);
+            int drop = 0;
+            while (drop < t.histTime.Count - 1 && t.histTime[drop] < time - StillWindowSec)
+                drop++;
+            if (drop > 0)
+            {
+                t.histTime.RemoveRange(0, drop);
+                t.histPos.RemoveRange(0, drop);
+            }
+
+            if (!t.hasSmooth)
+            {
+                t.smooth = p;
+                t.anchor = p;
+                t.vel = Vector2.zero;
+                t.moving = false;
+                t.hasSmooth = true;
+                return p;
+            }
+
+            // 相邻包速度在 45Hz 下噪声很大，用 VelWindowSec 内位移估速度
+            int k = 0;
+            while (k < t.histTime.Count - 1 && t.histTime[k] < time - VelWindowSec)
+                k++;
+            float span = (float)(time - t.histTime[k]);
+            t.vel = span > 0.05f ? (p - t.histPos[k]) / span : Vector2.zero;
+            float speed = t.vel.magnitude;
+
+            if (!t.moving)
+            {
+                if (Vector2.Distance(p, t.anchor) <= StillRadiusM)
+                {
+                    t.smooth = t.anchor;
+                    return t.anchor;
+                }
+
+                t.moving = true;
+            }
+            else if (time - t.histTime[0] >= StillWindowSec * 0.8f && IsStillWindow(t, p))
+            {
+                t.moving = false;
+                t.anchor = t.smooth;
+                mode = "still";
+                return t.smooth;
+            }
+
+            Vector2 d = p - t.smooth;
+            if (speed > 0.4f)
+            {
+                Vector2 h = t.vel / speed;
+                Vector2 along = Vector2.Dot(d, h) * h;
+                Vector2 lateral = d - along;
+                t.smooth += along * Alpha(dt, AlongTauSec) + lateral * Alpha(dt, LateralTauSec);
+            }
+            else
+            {
+                t.smooth += d * Alpha(dt, SlowTauSec);
+            }
+
+            return t.smooth;
+        }
+
+        static bool IsStillWindow(Track t, Vector2 p)
+        {
+            if (Vector2.Distance(p, t.histPos[0]) >= StillNetM)
                 return false;
-
-            Frame head = t.window[0];
-            bool wasChasing = t.chasing;
-            Vector2 p;
-            if (wasChasing)
+            Vector2 mean = Vector2.zero;
+            for (int i = 0; i < t.histPos.Count; i++)
+                mean += t.histPos[i];
+            mean /= t.histPos.Count;
+            for (int i = 0; i < t.histPos.Count; i++)
             {
-                p = ChaseStep(t, head);
+                if (Vector2.Distance(t.histPos[i], mean) >= StillSpreadM)
+                    return false;
             }
-            else if (!TryFastPath(t, head, out p))
+            return true;
+        }
+
+        static float Alpha(float dt, float tau)
+        {
+            return 1f - Mathf.Exp(-dt / tau);
+        }
+
+        Vector2 ChooseIdeal(Track t, Vector2 p, double time, out bool forceJump, ref string mode)
+        {
+            forceJump = false;
+
+            Vector2 near = p;
+            bool walkable = _grid.IsWalkableVenue(p.x, p.y);
+            if (!walkable)
             {
-                ViterbiRuns++;
-                int pick = Decode(t, out int pickNext);
-                p = head.pos[pick];
-
-                // 候选是 0.3m 的离散格点，直接输出会在直线上左右锯齿（S 形）。
-                // 和前后路径点做 1-2-1 平均，抹掉格点量化；平滑后的点必须仍然可走、不穿墙。
-                if (pickNext >= 0 && t.hasAnchor)
-                {
-                    Vector2 next = t.window[1].pos[pickNext];
-                    Vector2 smooth = 0.5f * p + 0.25f * t.anchor + 0.25f * next;
-                    if (_grid.IsWalkableVenue(smooth.x, smooth.y) && _grid.SegmentWalkable(t.anchor, smooth))
-                        p = smooth;
-                }
-            }
-
-            // 输出限速：任何来源（原始点跳变、glitch 结束回弹、追赶）造成的位移，每帧不超过 MaxOutputSpeedMps。
-            // 只是把位移截短在 锚点→p 这条已验证可走的线段上，不会引入穿墙。
-            if (t.hasAnchor)
-            {
-                float maxMove = MaxOutputSpeedMps * Mathf.Clamp((float)(head.time - t.anchorTime), 0.02f, 1f);
-                Vector2 dp = p - t.anchor;
-                float dm = dp.magnitude;
-                if (dm > maxMove)
-                    p = t.anchor + dp / dm * maxMove;
-            }
-
-            float disp = Vector2.Distance(p, head.raw);
-            Outputs++;
-            SumDisplacement += disp;
-            if (disp > 0.3f)
-                Moved++;
-            if (disp > MaxDisplacement)
-                MaxDisplacement = disp;
-
-            outPos = new Vector3(p.x, head.height, p.y);
-            outRaw = new Vector3(head.raw.x, head.height, head.raw.y);
-            outYaw = head.yaw;
-            outTime = head.time;
-
-            if (t.hasAnchor)
-            {
-                double adt = head.time - t.anchorTime;
-                if (adt > 0.001d)
-                {
-                    Vector2 v = (p - t.anchor) / (float)adt;
-                    t.vel = t.hasVel ? Vector2.Lerp(t.vel, v, 0.5f) : v;
-                    t.hasVel = true;
-                }
-
-                t.hasAnchor2 = true;
-                t.anchor2 = t.anchor;
-            }
-
-            // 输出长时间偏离一直干净的原始点（超过 ReacquireDistM 连续 ReacquireFrames 帧）：
-            // 说明匹配走进了错误的一侧，放弃锚点，下一帧从原始点重新起步
-            if (!wasChasing && head.clean && disp > ReacquireDistM)
-                t.farFrames++;
-            else
-                t.farFrames = 0;
-
-            if (t.vel.sqrMagnitude > MaxVelMps * MaxVelMps)
-                t.vel = t.vel.normalized * MaxVelMps;
-
-            t.hasAnchor = true;
-            t.anchor = p;
-            t.anchorTime = head.time;
-            t.offset = p - head.raw;
-            if (wasChasing)
-            {
-                t.hasVel = false;
-                t.hasAnchor2 = false;
-            }
-
-            // 匹配走进了错误的一侧：不瞬移到原始点，而是沿可走路径以略快于步行的速度绕回去
-            if (t.farFrames >= ReacquireFrames)
-            {
-                t.farFrames = 0;
-                t.chasing = true;
-                t.chasePos = p;
-                t.hasVel = false;
-                t.hasAnchor2 = false;
-                t.offset = Vector2.zero;
                 Reacquires++;
-            }
-
-            t.window.RemoveAt(0);
-            t.pool.Push(head);
-            return true;
-        }
-
-        /// <summary>
-        /// 追赶模式：从当前位置到最新的干净原始点求一条可走路径，按 ChaseSpeedMps 沿路径前进。
-        /// 追上（距离很近）或求不出路径时结束；求不出路径才退化为直接对齐。
-        /// </summary>
-        Vector2 ChaseStep(Track t, Frame head)
-        {
-            float dtc = t.hasAnchor
-                ? Mathf.Clamp((float)(head.time - t.anchorTime), 0.02f, 1f)
-                : 0.1f;
-            Vector2 cur = t.chasePos;
-            Vector2 target = head.raw;
-
-            if (!head.clean)
-                return cur;
-
-            if (!_grid.TryFindPath(cur, target, t.chasePath))
-            {
-                t.chasing = false;
-                return target;
-            }
-
-            t.chasePath.Insert(0, cur);
-            _grid.SimplifyPath(t.chasePath);
-
-            float budget = ChaseSpeedMps * dtc;
-            for (int i = 1; i < t.chasePath.Count && budget > 0f; i++)
-            {
-                Vector2 seg = t.chasePath[i] - cur;
-                float len = seg.magnitude;
-                if (len <= budget)
+                if (!_grid.TryProjectToWalkable(p.x, p.y, out near))
                 {
-                    budget -= len;
-                    cur = t.chasePath[i];
+                    mode = "hold";
+                    return t.hasLast ? t.lastOut : p;
                 }
-                else
+                mode = mode == "raw" ? "projectRaw" : mode + "+project";
+
+                // raw 在障碍里时最近点会在障碍两侧来回翻：优先选角色能直线走到的那一侧
+                if (t.hasLast && TryProjectSticky(p, t.lastOut, Vector2.Distance(near, p), out Vector2 sticky))
                 {
-                    cur += seg / len * budget;
-                    budget = 0f;
+                    if (Vector2.Distance(sticky, near) > 0.05f)
+                        mode = mode + "+sticky";
+                    near = sticky;
                 }
             }
 
-            if (Vector2.Distance(cur, target) < ChaseDoneM)
+            if (!t.hasLast ||
+                !_grid.TryGetComponentId(t.lastOut.x, t.lastOut.y, out int preferComp) ||
+                !_grid.TryGetComponentId(near.x, near.y, out int nearComp) ||
+                nearComp == preferComp)
             {
-                t.chasing = false;
-                cur = target;
+                t.otherCompSince = -1d;
+                return near;
             }
 
-            t.chasePos = cur;
-            return cur;
-        }
-
-        void ResetTrack(Track t)
-        {
-            t.chasing = false;
-            for (int i = 0; i < t.window.Count; i++)
-                t.pool.Push(t.window[i]);
-            t.window.Clear();
-            t.hasAnchor = false;
-            t.hasAnchor2 = false;
-            t.hasVel = false;
-            t.hasPrevRaw = false;
-            t.offset = Vector2.zero;
-        }
-
-        bool IsRawClean(Track t, Frame f)
-        {
-            if (!_grid.IsWalkableVenue(f.raw.x, f.raw.y))
-                return false;
-            if (!t.hasPrevRaw)
-                return true;
-            float step = Vector2.Distance(t.prevRaw, f.raw);
-            if (step > MaxStep(f.time - t.prevRawTime))
-                return false;
-            return _grid.SegmentWalkable(t.prevRaw, f.raw);
-        }
-
-        /// <summary>
-        /// 窗口开头几帧都干净：直接输出原始点，叠加上一次纠偏留下的偏移（指数衰减回 0，避免回弹跳变）。
-        /// </summary>
-        bool TryFastPath(Track t, Frame head, out Vector2 p)
-        {
-            p = head.raw;
-            int n = Mathf.Min(CleanHorizonFrames, t.window.Count);
-            for (int i = 0; i < n; i++)
+            // raw 落在别的连通区：先留在本区离 raw 最近处，持续够久才跳过去
+            if (t.otherCompSince < 0d)
+                t.otherCompSince = time;
+            if (time - t.otherCompSince >= OtherComponentJumpSec)
             {
-                if (!t.window[i].clean)
-                    return false;
+                t.otherCompSince = -1d;
+                CompJumps++;
+                forceJump = true;
+                mode = mode + "+compJump";
+                return near;
             }
 
-            double dt0 = t.hasAnchor ? head.time - t.anchorTime : 0d;
-            Vector2 off = t.offset * Mathf.Exp(-Mathf.Max(0f, (float)dt0) / OffsetTauSec);
-            if (off.sqrMagnitude < 0.0004f)
-                off = Vector2.zero;
+            if (_grid.TryProjectToWalkable(p.x, p.y, preferComp, out Vector2 sameSide))
+            {
+                mode = mode + "+sameComp";
+                return sameSide;
+            }
 
-            p = head.raw + off;
-            if (off != Vector2.zero && !_grid.IsWalkableVenue(p.x, p.y))
+            return t.lastOut;
+        }
+
+        bool TryProjectSticky(Vector2 raw, Vector2 lastOut, float nearestDist, out Vector2 best)
+        {
+            best = default;
+            if (!_grid.TryGetComponentId(lastOut.x, lastOut.y, out int comp))
                 return false;
 
-            if (t.hasAnchor)
+            float maxR = nearestDist + StickySlackM;
+            float bestScore = float.PositiveInfinity;
+            for (int d = 0; d < StickyRays; d++)
             {
-                if (Vector2.Distance(t.anchor, p) > MaxStep(dt0))
-                    return false;
-                if (!_grid.SegmentWalkable(t.anchor, p))
-                    return false;
-            }
-
-            return true;
-        }
-
-        /// <summary>
-        /// 候选 = 原始点周围一圈 + 按上一段速度外推位置周围一小圈。
-        /// 后者保证原始点被墙隔开/偏得很远时，仍有沿原前进方向的候选可选。
-        /// </summary>
-        void BuildCandidates(Track t, Frame f)
-        {
-            f.count = 0;
-            AppendLattice(f, f.raw, CandidateRadiusM, LatticeHalf);
-            if (t.hasAnchor && t.hasVel)
-            {
-                Vector2 pred = t.anchor + t.vel * (float)(f.time - t.anchorTime);
-                AppendLattice(f, pred, PredictRadiusM, PredictHalf);
-            }
-
-            if (f.count == 0)
-                AppendLattice(f, f.raw, FallbackRadiusM, LatticeHalf);
-            if (f.count == 0)
-            {
-                f.pos[0] = f.raw;
-                f.emit[0] = 0f;
-                f.count = 1;
-            }
-        }
-
-        void AppendLattice(Frame f, Vector2 center, float radius, int half)
-        {
-            float step = radius / half;
-            float r2 = radius * radius * 1.0001f;
-            for (int iz = -half; iz <= half; iz++)
-            {
-                for (int ix = -half; ix <= half; ix++)
+                float a = d * (Mathf.PI * 2f / StickyRays);
+                Vector2 dir = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
+                for (float r = StickyStepM; r <= maxR + 1e-3f; r += StickyStepM)
                 {
-                    float dx = ix * step;
-                    float dz = iz * step;
-                    if (dx * dx + dz * dz > r2)
+                    Vector2 c = raw + dir * r;
+                    if (!_grid.TryGetComponentId(c.x, c.y, out int cc) || cc != comp)
                         continue;
-                    Vector2 p = new Vector2(center.x + dx, center.y + dz);
-                    if (!_grid.IsWalkableVenue(p.x, p.y))
-                        continue;
-                    if (f.count >= MaxCandidates)
-                        return;
-                    f.pos[f.count] = p;
-                    f.emit[f.count] = EmissionCost((p - f.raw).magnitude);
-                    f.count++;
-                }
-            }
-        }
-
-        /// <summary>
-        /// 在窗口内前向 DP，回溯得到窗口首帧应选的候选下标。
-        /// 首帧以上一次输出点为锚；锚点连不上（真瞬移/丢失重连）就自由起步。
-        /// 窗口中途出现无法连通的帧，就在它之前截断。
-        /// </summary>
-        int Decode(Track t, out int idxNext)
-        {
-            List<Frame> w = t.window;
-            int n = w.Count;
-            for (int i = 0; i < n; i++)
-                BuildCandidates(t, w[i]);
-
-            Frame f0 = w[0];
-            bool anchored = false;
-            if (t.hasAnchor)
-            {
-                float maxStep = MaxStep(f0.time - t.anchorTime);
-                for (int i = 0; i < f0.count; i++)
-                {
-                    f0.cost[i] = float.PositiveInfinity;
-                    f0.back[i] = -1;
-                    Vector2 pi = f0.pos[i];
-                    float d = Vector2.Distance(t.anchor, pi);
-                    if (d > maxStep || !_grid.SegmentWalkable(t.anchor, pi))
-                        continue;
-                    float c = f0.emit[i] + StepWeight * d * d + SpeedPenalty(t, d, f0.time - t.anchorTime);
-                    if (t.hasAnchor2)
-                        c += AccelWeight * (pi - 2f * t.anchor + t.anchor2).sqrMagnitude;
-                    f0.cost[i] = c;
-                    anchored = true;
-                }
-
-                if (!anchored)
-                    Breaks++;
-            }
-
-            if (!anchored)
-            {
-                for (int i = 0; i < f0.count; i++)
-                {
-                    f0.cost[i] = f0.emit[i];
-                    f0.back[i] = -1;
-                }
-            }
-
-            int end = n - 1;
-            for (int fi = 1; fi < n; fi++)
-            {
-                Frame prev = w[fi - 1];
-                Frame cur = w[fi];
-                float maxStep = MaxStep(cur.time - prev.time);
-                bool any = false;
-                for (int j = 0; j < cur.count; j++)
-                {
-                    float best = float.PositiveInfinity;
-                    int bestI = -1;
-                    Vector2 pj = cur.pos[j];
-                    for (int i = 0; i < prev.count; i++)
+                    if (_grid.SegmentWalkable(lastOut, c))
                     {
-                        float pc = prev.cost[i];
-                        if (pc >= best)
-                            continue;
-                        Vector2 pi = prev.pos[i];
-                        float d = Vector2.Distance(pi, pj);
-                        if (d > maxStep)
-                            continue;
-                        float c = pc + StepWeight * d * d + SpeedPenalty(t, d, cur.time - prev.time);
-
-                        if (fi == 1)
+                        float score = Vector2.Distance(c, lastOut) + r;
+                        if (score < bestScore)
                         {
-                            if (anchored)
-                                c += AccelWeight * (pj - 2f * pi + t.anchor).sqrMagnitude;
+                            bestScore = score;
+                            best = c;
                         }
-                        else
-                        {
-                            Vector2 pp = w[fi - 2].pos[prev.back[i]];
-                            c += AccelWeight * (pj - 2f * pi + pp).sqrMagnitude;
-                        }
-
-                        if (c >= best)
-                            continue;
-                        if (!_grid.SegmentWalkable(pi, pj))
-                            continue;
-                        best = c;
-                        bestI = i;
                     }
-
-                    if (bestI >= 0)
-                    {
-                        cur.cost[j] = best + cur.emit[j];
-                        cur.back[j] = bestI;
-                        any = true;
-                    }
-                    else
-                    {
-                        cur.cost[j] = float.PositiveInfinity;
-                        cur.back[j] = -1;
-                    }
-                }
-
-                if (!any)
-                {
-                    end = fi - 1;
                     break;
                 }
             }
 
-            Frame last = w[end];
-            int idx = 0;
-            float bestCost = float.PositiveInfinity;
-            for (int i = 0; i < last.count; i++)
+            return bestScore < float.PositiveInfinity;
+        }
+
+        float BlockedLengthOnSegment(Vector2 a, Vector2 b)
+        {
+            float len = Vector2.Distance(a, b);
+            int n = Mathf.Max(1, Mathf.CeilToInt(len / 0.05f));
+            int blocked = 0;
+            for (int i = 1; i < n; i++)
             {
-                if (last.cost[i] < bestCost)
+                Vector2 p = Vector2.Lerp(a, b, i / (float)n);
+                if (!_grid.IsWalkableVenue(p.x, p.y))
+                    blocked++;
+            }
+            return len * blocked / n;
+        }
+
+        Vector2 FollowOrDetour(
+            Track t,
+            double time,
+            Vector2 from,
+            Vector2 want,
+            float dt,
+            float rawSpeed,
+            List<Vector3> waypoints,
+            ref string mode)
+        {
+            float gap = Vector2.Distance(from, want);
+            if (gap < 0.02f)
+            {
+                t.waitSince = -1d;
+                return want;
+            }
+
+            float allowDirect = Mathf.Max(MaxDirectSpeed * dt, 0.3f);
+            if (_grid.SegmentWalkable(from, want))
+            {
+                t.waitSince = -1d;
+                return StraightToward(from, want, allowDirect, waypoints, ref mode);
+            }
+
+            SegmentBlocked++;
+            _pathScratch.Clear();
+            if (_grid.TryFindPath(from, want, _pathScratch) && _pathScratch.Count >= 2)
+            {
+                PathDetours++;
+                mode = mode + "+detour";
+                _grid.SimplifyPath(_pathScratch);
+                ShortcutPathEnds(_pathScratch, from, want);
+
+                float plen = PathLength(_pathScratch);
+                float chord = Mathf.Max(gap, 0.2f);
+                if (plen > Mathf.Max(LongDetourMinM, chord * LongDetourRatio))
                 {
-                    bestCost = last.cost[i];
-                    idx = i;
+                    // 直线只隔着很薄一层不可走（多为网格把过道 / 箱角堵了）：直接跟 raw 穿过去
+                    if (BlockedLengthOnSegment(from, want) <= ThinObstacleM)
+                    {
+                        ThinCrossings++;
+                        t.waitSince = -1d;
+                        mode = mode + "+thin";
+                        return StraightToward(from, want, allowDirect, waypoints, ref mode);
+                    }
+
+                    // 绕远路：先贴墙等 raw 出来，避免被跳动的目标带着绕大圈；等够了才真绕
+                    if (t.waitSince < 0d)
+                        t.waitSince = time;
+                    if (time - t.waitSince < LongDetourWaitSec)
+                    {
+                        LongDetourHolds++;
+                        mode = mode + "+wait";
+                        Vector2 wallEdge = LastWalkableOnSegment(from, want);
+                        return Vector2.MoveTowards(from, wallEdge, Mathf.Max(rawSpeed, 1.5f) * dt);
+                    }
+
+                    mode = mode + "+long";
                 }
+                else
+                {
+                    t.waitSince = -1d;
+                }
+
+                float follow = rawSpeed * (plen / chord);
+                float catchUp = plen / CatchUpSec;
+                float speed = Mathf.Min(Mathf.Max(follow, catchUp), MaxCatchSpeed);
+                float budget = Mathf.Min(plen, Mathf.Max(speed * dt, 0.05f));
+                Vector2 advanced = AdvanceAlongPath(_pathScratch, budget);
+                FillPathWaypointsUntil(_pathScratch, advanced, waypoints);
+                return advanced;
             }
 
-            idxNext = -1;
-            for (int fi = end; fi > 0; fi--)
+            SideFlipBlocked++;
+            mode = mode + "+nopath";
+            Vector2 edge = LastWalkableOnSegment(from, want);
+            float soft = Mathf.Max(rawSpeed, 1f) * dt;
+            if (Vector2.Distance(from, edge) < 0.05f && gap > 0.2f)
             {
-                if (fi == 1)
-                    idxNext = idx;
-                idx = w[fi].back[idx];
+                Vector2 slid = Vector2.MoveTowards(from, want, Mathf.Min(soft, gap));
+                if (_grid.IsWalkableVenue(slid.x, slid.y) && _grid.SegmentWalkable(from, slid))
+                    return slid;
+                if (_grid.TryProjectToWalkable(slid.x, slid.y, out Vector2 p) &&
+                    _grid.SegmentWalkable(from, p) &&
+                    Vector2.Distance(from, p) <= soft + 0.05f)
+                    return p;
             }
 
-            return idx;
+            return edge;
         }
 
-        /// <summary>
-        /// 超过正常步速的那部分步长重罚：glitch 结束后输出平滑追回原始点，而不是一帧跳回去。
-        /// 阈值随这个人自己的速度走（跑动不会被误罚），最低 0.2m/帧。
-        /// </summary>
-        static float SpeedPenalty(Track t, float d, double dt)
+        Vector2 StraightToward(Vector2 from, Vector2 want, float allow, List<Vector3> waypoints, ref string mode)
         {
-            float v = t.hasVel ? t.vel.magnitude : 0f;
-            float thr = Mathf.Max(0.2f, 1.4f * v * Mathf.Clamp((float)dt, 0.02f, 1f));
-            float over = d - thr;
-            return over > 0f ? SpeedPenaltyWeight * over * over : 0f;
+            float gap = Vector2.Distance(from, want);
+            if (gap <= allow)
+            {
+                if (gap >= PathSampleStepM * 1.5f)
+                    DensifySegment(from, want, waypoints);
+                return want;
+            }
+
+            Vector2 step = Vector2.MoveTowards(from, want, allow);
+            DensifySegment(from, step, waypoints);
+            mode = mode + "+cap";
+            return step;
         }
 
-        /// <summary>
-        /// Huber 型：小偏差按二次（普通噪声），超过 EmissionCapM 后线性增长，
-        /// 离群点不会拽着路径跑，但路径也不能漂离原始点太远。
-        /// </summary>
-        static float EmissionCost(float d)
+        void ShortcutPathEnds(List<Vector2> path, Vector2 from, Vector2 want)
         {
-            if (d <= EmissionCapM)
-                return EmissionWeight * d * d;
-            return EmissionWeight * (EmissionCapM * EmissionCapM + 2f * EmissionCapM * (d - EmissionCapM));
+            if (path == null || path.Count < 2)
+                return;
+
+            path[0] = from;
+            path[path.Count - 1] = want;
+
+            for (int j = path.Count - 1; j >= 2; j--)
+            {
+                if (!_grid.SegmentWalkable(from, path[j]))
+                    continue;
+                path.RemoveRange(1, j - 1);
+                break;
+            }
         }
 
-        static float MaxStep(double dt)
+        static float PathLength(List<Vector2> path)
         {
-            return MaxSpeedMps * Mathf.Clamp((float)dt, 0.02f, 1f) + StepSlackM;
+            float len = 0f;
+            for (int i = 1; i < path.Count; i++)
+                len += Vector2.Distance(path[i - 1], path[i]);
+            return len;
+        }
+
+        Vector2 AdvanceAlongPath(List<Vector2> path, float budget)
+        {
+            if (path == null || path.Count == 0)
+                return default;
+            if (path.Count == 1)
+                return path[0];
+
+            float left = Mathf.Max(0.05f, budget);
+            Vector2 cur = path[0];
+            for (int i = 1; i < path.Count; i++)
+            {
+                Vector2 next = path[i];
+                float seg = Vector2.Distance(cur, next);
+                if (seg <= left)
+                {
+                    left -= seg;
+                    cur = next;
+                    continue;
+                }
+
+                return Vector2.MoveTowards(cur, next, left);
+            }
+
+            return path[path.Count - 1];
+        }
+
+        Vector2 LastWalkableOnSegment(Vector2 from, Vector2 to)
+        {
+            if (_grid.IsWalkableVenue(to.x, to.y) && _grid.SegmentWalkable(from, to))
+                return to;
+            if (!_grid.IsWalkableVenue(from.x, from.y))
+            {
+                if (_grid.TryProjectToWalkable(from.x, from.y, out Vector2 s))
+                    return s;
+                return from;
+            }
+
+            Vector2 lo = from;
+            Vector2 hi = to;
+            for (int i = 0; i < 14; i++)
+            {
+                Vector2 mid = (lo + hi) * 0.5f;
+                if (_grid.IsWalkableVenue(mid.x, mid.y) && _grid.SegmentWalkable(from, mid))
+                    lo = mid;
+                else
+                    hi = mid;
+            }
+
+            return lo;
+        }
+
+        void DensifySegment(Vector2 from, Vector2 to, List<Vector3> waypoints)
+        {
+            if (waypoints == null)
+                return;
+            float len = Vector2.Distance(from, to);
+            if (len < PathSampleStepM * 1.5f)
+                return;
+            int n = Mathf.Clamp(Mathf.FloorToInt(len / PathSampleStepM), 1, 6);
+            for (int i = 1; i <= n; i++)
+            {
+                float u = i / (n + 1f);
+                Vector2 p = Vector2.Lerp(from, to, u);
+                waypoints.Add(new Vector3(p.x, 0f, p.y));
+            }
+        }
+
+        void FillPathWaypointsUntil(List<Vector2> path, Vector2 until, List<Vector3> waypoints)
+        {
+            if (waypoints == null || path == null || path.Count < 2)
+                return;
+
+            float traveled = 0f;
+            Vector2 prev = path[0];
+            for (int i = 1; i < path.Count; i++)
+            {
+                Vector2 cur = path[i];
+                float seg = Vector2.Distance(prev, cur);
+                if (seg < 1e-4f)
+                    continue;
+
+                float toUntil = Vector2.Distance(prev, until);
+                bool hitUntil = toUntil <= seg + 0.05f &&
+                                Vector2.Distance(cur, until) + toUntil <= seg + 0.12f;
+                Vector2 end = hitUntil ? until : cur;
+                float useLen = Vector2.Distance(prev, end);
+                int n = Mathf.Max(1, Mathf.CeilToInt(useLen / PathSampleStepM));
+                for (int k = 1; k < n; k++)
+                {
+                    if (waypoints.Count >= 12)
+                        return;
+                    Vector2 p = Vector2.Lerp(prev, end, k / (float)n);
+                    waypoints.Add(new Vector3(p.x, 0f, p.y));
+                }
+
+                traveled += useLen;
+                if (hitUntil || traveled >= MaxPathMeters)
+                    return;
+                prev = cur;
+            }
         }
     }
 }

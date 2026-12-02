@@ -19,6 +19,7 @@ public static class AutoOfflineReleasePipeline
     const string JobAndroid = "Android";
     const string JobWindows = "Windows";
     const string JobLinuxX64 = "LinuxX64";
+    const string JobMacOs = "MacOs";
 
     static bool s_UpdateHooked;
     static bool s_TickEntered;
@@ -43,6 +44,15 @@ public static class AutoOfflineReleasePipeline
             JobLinuxX64,
             BuildTargetGroup.Standalone,
             BuildTarget.StandaloneLinux64,
+            openExplorerOnSuccess);
+    }
+
+    public static void StartMacOs(bool openExplorerOnSuccess)
+    {
+        Start(
+            JobMacOs,
+            BuildTargetGroup.Standalone,
+            BuildTarget.StandaloneOSX,
             openExplorerOnSuccess);
     }
 
@@ -78,6 +88,10 @@ public static class AutoOfflineReleasePipeline
         {
             LinuxX64ReleaseBuilder.ApplyLinuxX64Architecture();
         }
+        else if (job == JobMacOs)
+        {
+            MacOsReleaseBuilder.ApplyMacOsBuildSettings();
+        }
 
         if (!EditorUserBuildSettings.SwitchActiveBuildTarget(group, target))
         {
@@ -91,6 +105,11 @@ public static class AutoOfflineReleasePipeline
             {
                 hint =
                     "无法切换到 StandaloneLinux64。请在 Unity Hub 安装 Linux Build Support（IL2CPP）后重开工程。";
+            }
+            else if (job == JobMacOs)
+            {
+                hint =
+                    "无法切换到 StandaloneOSX。请在 Unity Hub 安装 Mac Build Support（IL2CPP）后重开工程。";
             }
             else
             {
@@ -209,6 +228,10 @@ public static class AutoOfflineReleasePipeline
             {
                 LinuxX64ReleaseBuilder.ApplyLinuxX64Architecture();
             }
+            else if (job == JobMacOs)
+            {
+                MacOsReleaseBuilder.ApplyMacOsBuildSettings();
+            }
 
             SessionState.SetString(KeyPhase, PhaseOfflineRunning);
             Debug.Log($"[AutoOfflineReleasePipeline] {job}：开始 CreatBundle 离线全包（自动收集全部变体）");
@@ -257,6 +280,10 @@ public static class AutoOfflineReleasePipeline
             {
                 LinuxX64ReleaseBuilder.BuildPlayerAfterOffline(openExplorer);
             }
+            else if (job == JobMacOs)
+            {
+                MacOsReleaseBuilder.BuildPlayerAfterOffline(openExplorer);
+            }
             else
             {
                 Fail(job, $"未知任务：{job}");
@@ -285,6 +312,10 @@ public static class AutoOfflineReleasePipeline
         else if (job == JobLinuxX64 || job == "LinuxArm64")
         {
             tag = "[LinuxX64ReleaseBuilder]";
+        }
+        else if (job == JobMacOs)
+        {
+            tag = "[MacOsReleaseBuilder]";
         }
         else
         {
