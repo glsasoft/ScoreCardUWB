@@ -21,7 +21,7 @@ namespace LetsPiu.Character.Uwb
             "uwb_session_20261202_103242.jsonl"
         };
 
-        const float GridCell = 0.25f;
+        const float GridCell = 0.1f;
         const float OldGridRadius = 0.15f;
         const float OldGridPad = 0.15f;
 

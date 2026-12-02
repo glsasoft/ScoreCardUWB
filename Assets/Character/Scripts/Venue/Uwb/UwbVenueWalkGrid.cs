@@ -52,6 +52,8 @@ namespace LetsPiu.Character.Uwb
         public int WalkableCount => _walkableCells.Count;
         public int NearWallCount => _nearWallCells.Count;
         public int ComponentCount => _cellsByComponent.Count;
+        /// <summary>构建时判为外墙以外（连到网格边缘）而清掉的格数；-1 表示外墙有缺口未清。</summary>
+        public int OutsideCleared { get; private set; }
         public float CellSize => _cell;
         public float OriginX => _originX;
         public float OriginZ => _originZ;
@@ -109,6 +111,7 @@ namespace LetsPiu.Character.Uwb
             _cols = cols;
             _rows = rows;
             _walkable = walkable;
+            OutsideCleared = ClearOutside(walkable, cols, rows);
             _nearWall = new bool[walkable.Length];
             _component = new int[walkable.Length];
             for (int i = 0; i < _component.Length; i++)
@@ -122,6 +125,65 @@ namespace LetsPiu.Character.Uwb
 
             LabelComponents();
             BuildNearWallLists();
+        }
+
+        /// <summary>
+        /// 网格四周留了边距，外墙以外也是可走格，raw 贴外墙抖动时会被投影/跳到墙外。
+        /// 从网格边缘洪水填充，连到边缘的可走格都算场外清掉；场内剩不到四分之一说明外墙有缺口、场内被一起淹了，放弃不清。
+        /// </summary>
+        static int ClearOutside(bool[] walkable, int cols, int rows)
+        {
+            var outside = new bool[walkable.Length];
+            var stack = new Stack<int>(256);
+            for (int x = 0; x < cols; x++)
+            {
+                Seed(x, 0);
+                Seed(x, rows - 1);
+            }
+            for (int z = 0; z < rows; z++)
+            {
+                Seed(0, z);
+                Seed(cols - 1, z);
+            }
+
+            int count = 0;
+            while (stack.Count > 0)
+            {
+                int i = stack.Pop();
+                count++;
+                int cx = i % cols;
+                int cz = i / cols;
+                for (int k = 0; k < 4; k++)
+                    Seed(cx + OrthDx[k], cz + OrthDz[k]);
+            }
+
+            int total = 0;
+            for (int i = 0; i < walkable.Length; i++)
+            {
+                if (walkable[i])
+                    total++;
+            }
+            if (count == 0)
+                return 0;
+            if ((total - count) * 4 < total)
+                return -1;
+            for (int i = 0; i < walkable.Length; i++)
+            {
+                if (outside[i])
+                    walkable[i] = false;
+            }
+            return count;
+
+            void Seed(int x, int z)
+            {
+                if (x < 0 || z < 0 || x >= cols || z >= rows)
+                    return;
+                int i = z * cols + x;
+                if (!walkable[i] || outside[i])
+                    return;
+                outside[i] = true;
+                stack.Push(i);
+            }
         }
 
         /// <summary>导出为文本（首行 originX originZ cell cols rows，次行每格 0/1），供离线评测复用同一张网格。</summary>
@@ -218,7 +280,7 @@ namespace LetsPiu.Character.Uwb
             float agentRadius = AgentRadiusMeters,
             float obstructPad = AgentRadiusMeters + ObstructClearanceMeters)
         {
-            float cell = Mathf.Max(0.25f, cellSize);
+            float cell = Mathf.Max(0.05f, cellSize);
             int cols = Mathf.Max(2, Mathf.CeilToInt(sizeX / cell));
             int rows = Mathf.Max(2, Mathf.CeilToInt(sizeZ / cell));
             var walkable = new bool[cols * rows];
@@ -249,7 +311,9 @@ namespace LetsPiu.Character.Uwb
                 $"[UwbWalkGrid] build cells={cols}x{rows} origin=({originX:0.##},{originZ:0.##}) " +
                 $"walkable={grid.WalkableCount}/{walkable.Length} nearWall={grid.NearWallCount} " +
                 $"components={grid.ComponentCount} largest={grid.LargestComponentSize} " +
-                $"obstructStamped={stamped} cell={cell}");
+                $"obstructStamped={stamped} outsideCleared={grid.OutsideCleared} cell={cell}");
+            if (grid.OutsideCleared < 0)
+                Debug.LogWarning("[UwbWalkGrid] 外墙有缺口，场外区域未清除（玩家可能被投影到墙外）");
             return grid;
         }
 
@@ -269,7 +333,8 @@ namespace LetsPiu.Character.Uwb
                 for (int i = 0; i < transforms.Length; i++)
                 {
                     Transform t = transforms[i];
-                    bool isWall = t.name.StartsWith("WallBox_", System.StringComparison.Ordinal);
+                    // 含 FootBall2 的「Wall」「Wall (1)」：漏掉外墙会让网格边缘切进场内，场外区域清不掉
+                    bool isWall = t.name.StartsWith("Wall", System.StringComparison.Ordinal);
                     bool isBox = t.name.StartsWith(ObstructNamePrefix, System.StringComparison.Ordinal);
                     if (!isWall && !isBox)
                         continue;
@@ -491,42 +556,62 @@ namespace LetsPiu.Character.Uwb
                 return true;
             }
 
-            int cell = -1;
-            if (preferComponent >= 0)
-            {
-                if (!TryNearestWalkableInComponent(venueX, venueZ, preferComponent, out cell))
-                    TryNearestWalkable(venueX, venueZ, out cell);
-            }
-            else if (!TryNearestWalkable(venueX, venueZ, out cell))
-            {
-                return false;
-            }
-
-            if (cell < 0)
-                return false;
-
-            CellCenter(cell, out float cx, out float cz);
-            Vector2 raw = new Vector2(venueX, venueZ);
-            Vector2 center = new Vector2(cx, cz);
-            if (!IsWalkableVenue(center.x, center.y))
-            {
-                venueXz = center;
+            var raw = new Vector2(venueX, venueZ);
+            if (preferComponent >= 0 &&
+                TryNearestWalkablePoint(raw, float.PositiveInfinity, (c, q) => _component[c] == preferComponent, out venueXz))
                 return true;
-            }
+            return TryNearestWalkablePoint(raw, float.PositiveInfinity, null, out venueXz);
+        }
 
-            Vector2 lo = raw;
-            Vector2 hi = center;
-            for (int i = 0; i < 12; i++)
+        /// <summary>
+        /// 离 p 最近的可走点（落在可走格边界上，连续变化，不按格心跳格）。accept(格, 候选点) 非空时只要满足条件的；
+        /// maxDist 内找不到返回 false。可走格整格离墙至少人体半径，所以格边界点也安全。
+        /// </summary>
+        public bool TryNearestWalkablePoint(Vector2 p, float maxDist, System.Func<int, Vector2, bool> accept, out Vector2 best)
+        {
+            best = default;
+            float fx = (p.x - _originX) / _cell;
+            float fz = (p.y - _originZ) / _cell;
+            int px = Mathf.FloorToInt(fx);
+            int pz = Mathf.FloorToInt(fz);
+            float bestD2 = maxDist < float.PositiveInfinity ? maxDist * maxDist : float.PositiveInfinity;
+            bool found = false;
+            const float inset = 1e-3f;
+            int maxR = Mathf.Max(_cols, _rows) + Mathf.Max(Mathf.Abs(px), Mathf.Abs(pz));
+            for (int r = 0; r <= maxR; r++)
             {
-                Vector2 mid = (lo + hi) * 0.5f;
-                if (IsWalkableVenue(mid.x, mid.y))
-                    hi = mid;
-                else
-                    lo = mid;
+                float ringMin = (r - 1) * _cell;
+                if (ringMin > 0f && ringMin * ringMin > bestD2)
+                    break;
+                for (int dz = -r; dz <= r; dz++)
+                {
+                    int step = dz == -r || dz == r ? 1 : 2 * r;
+                    for (int dx = -r; dx <= r; dx += Mathf.Max(1, step))
+                    {
+                        int cx = px + dx;
+                        int cz = pz + dz;
+                        if (cx < 0 || cz < 0 || cx >= _cols || cz >= _rows)
+                            continue;
+                        int idx = Index(cx, cz, _cols);
+                        if (!_walkable[idx])
+                            continue;
+                        float x0 = _originX + cx * _cell;
+                        float z0 = _originZ + cz * _cell;
+                        var q = new Vector2(
+                            Mathf.Clamp(p.x, x0 + inset, x0 + _cell - inset),
+                            Mathf.Clamp(p.y, z0 + inset, z0 + _cell - inset));
+                        float d2 = (q - p).sqrMagnitude;
+                        if (d2 < bestD2 && (accept == null || accept(idx, q)))
+                        {
+                            bestD2 = d2;
+                            best = q;
+                            found = true;
+                        }
+                    }
+                }
             }
 
-            venueXz = hi;
-            return true;
+            return found;
         }
 
         public bool TryGetComponentId(float venueX, float venueZ, out int componentId)
@@ -545,31 +630,6 @@ namespace LetsPiu.Character.Uwb
             return TryGetComponentId(ax, az, out int ca) &&
                    TryGetComponentId(bx, bz, out int cb) &&
                    ca == cb;
-        }
-
-        bool TryNearestWalkableInComponent(float venueX, float venueZ, int componentId, out int index)
-        {
-            index = -1;
-            if (componentId < 0 ||
-                !_cellsByComponent.TryGetValue(componentId, out List<int> list) ||
-                list == null || list.Count == 0)
-                return false;
-
-            float best = float.PositiveInfinity;
-            for (int i = 0; i < list.Count; i++)
-            {
-                int id = list[i];
-                CellCenter(id, out float px, out float pz);
-                float dx = px - venueX;
-                float dz = pz - venueZ;
-                float d = dx * dx + dz * dz;
-                if (d >= best)
-                    continue;
-                best = d;
-                index = id;
-            }
-
-            return index >= 0;
         }
 
         /// <summary>
@@ -1329,37 +1389,28 @@ namespace LetsPiu.Character.Uwb
             }
 
             int total = _cols * _rows;
-            var cameFrom = new int[total];
-            var gScore = new float[total];
-            var closed = new bool[total];
-            for (int i = 0; i < total; i++)
+            if (_searchStamp == null || _searchStamp.Length != total)
             {
-                cameFrom[i] = -1;
-                gScore[i] = float.PositiveInfinity;
+                _searchStamp = new int[total];
+                _cameFrom = new int[total];
+                _gScore = new float[total];
+                _closed = new bool[total];
+                _searchGen = 0;
             }
 
-            var open = new List<int>(64);
+            _searchGen++;
+            int[] cameFrom = _cameFrom;
+            float[] gScore = _gScore;
+            bool[] closed = _closed;
+            Touch(start);
             gScore[start] = 0f;
-            open.Add(start);
+            _open.Clear();
+            HeapPush(start, Heuristic(start, goal));
 
             bool found = false;
-            while (open.Count > 0)
+            while (_open.Count > 0)
             {
-                int bestI = 0;
-                float bestF = float.PositiveInfinity;
-                for (int i = 0; i < open.Count; i++)
-                {
-                    int n = open[i];
-                    float f = gScore[n] + Heuristic(n, goal);
-                    if (f < bestF)
-                    {
-                        bestF = f;
-                        bestI = i;
-                    }
-                }
-
-                int current = open[bestI];
-                open.RemoveAt(bestI);
+                int current = HeapPop();
                 if (current == goal)
                 {
                     found = true;
@@ -1379,7 +1430,10 @@ namespace LetsPiu.Character.Uwb
                     if (nx < 0 || nz < 0 || nx >= _cols || nz >= _rows)
                         continue;
                     int ni = Index(nx, nz, _cols);
-                    if (!_walkable[ni] || closed[ni])
+                    if (!_walkable[ni])
+                        continue;
+                    Touch(ni);
+                    if (closed[ni])
                         continue;
                     if (NeighborDx[k] != 0 && NeighborDz[k] != 0)
                     {
@@ -1396,8 +1450,7 @@ namespace LetsPiu.Character.Uwb
                         continue;
                     cameFrom[ni] = current;
                     gScore[ni] = tentative;
-                    if (!open.Contains(ni))
-                        open.Add(ni);
+                    HeapPush(ni, tentative + Heuristic(ni, goal));
                 }
             }
 
@@ -1421,6 +1474,65 @@ namespace LetsPiu.Character.Uwb
             }
 
             return pathOut.Count > 0;
+        }
+
+        int[] _searchStamp;
+        int[] _cameFrom;
+        float[] _gScore;
+        bool[] _closed;
+        int _searchGen;
+        readonly List<KeyValuePair<float, int>> _open = new List<KeyValuePair<float, int>>(256);
+
+        void Touch(int i)
+        {
+            if (_searchStamp[i] == _searchGen)
+                return;
+            _searchStamp[i] = _searchGen;
+            _cameFrom[i] = -1;
+            _gScore[i] = float.PositiveInfinity;
+            _closed[i] = false;
+        }
+
+        void HeapPush(int cell, float f)
+        {
+            _open.Add(new KeyValuePair<float, int>(f, cell));
+            int i = _open.Count - 1;
+            while (i > 0)
+            {
+                int p = (i - 1) >> 1;
+                if (_open[p].Key <= _open[i].Key)
+                    break;
+                var t = _open[p];
+                _open[p] = _open[i];
+                _open[i] = t;
+                i = p;
+            }
+        }
+
+        int HeapPop()
+        {
+            int top = _open[0].Value;
+            int last = _open.Count - 1;
+            _open[0] = _open[last];
+            _open.RemoveAt(last);
+            int i = 0;
+            int n = _open.Count;
+            while (true)
+            {
+                int l = i * 2 + 1;
+                if (l >= n)
+                    break;
+                int r = l + 1;
+                int m = r < n && _open[r].Key < _open[l].Key ? r : l;
+                if (_open[i].Key <= _open[m].Key)
+                    break;
+                var t = _open[m];
+                _open[m] = _open[i];
+                _open[i] = t;
+                i = m;
+            }
+
+            return top;
         }
 
         void LabelComponents()

@@ -47,12 +47,15 @@ namespace LetsPiu.Character.Uwb
             public float offsetMax;
             public float speedP99;
             public float speedMax;
+            public float accelP95;
+            public float accelP99;
+            public int pops;
             public double inWallPct;
-            public int plans;
-            public int planCapped;
+            public int detours;
             public int compJumps;
-            public int jumpRamps;
-            public int spikes;
+            public int reacquires;
+            public int catchCapped;
+            public int breaks;
             public readonly List<string> events = new List<string>();
         }
 
@@ -70,6 +73,7 @@ namespace LetsPiu.Character.Uwb
         const double FreezeMinSec = 0.6d;
         const float MovingRawSpeed = 0.3f;
         const double WarmupSec = 3d;
+        const float PopStepM = 0.08f;
         const double GoneSec = 3d;
 
         struct S
@@ -87,6 +91,8 @@ namespace LetsPiu.Character.Uwb
             public double presented;
             public Vector2 display;
             public bool hasDisplay;
+            public Vector2 lastVel;
+            public bool hasVel;
             public Vector3 lastOut;
             public bool hasOut;
             public double lastStamp;
@@ -99,8 +105,23 @@ namespace LetsPiu.Character.Uwb
             public double freezeRun;
         }
 
+        // pose 行的 ms 是纠偏输出时刻，不是到达时刻（旧版断档会一次放出整段队列）；
+        // 真实到达时刻取同 uid + deviceTime 的 raw 行
         public static List<Pose> LoadSession(string path)
         {
+            var arrivals = new Dictionary<string, double>(100000);
+            foreach (string line in File.ReadLines(path))
+            {
+                if (line.IndexOf("\"kind\":\"raw\"", StringComparison.Ordinal) < 0 ||
+                    !TryNumber(line, "\"ms\":", 0, out double rms) ||
+                    !TryNumber(line, "\\\"time\\\":", 0, out double rdev) ||
+                    !TryQuoted(line, "\\\"uid\\\":\\\"", "\\\"", out string ruid))
+                    continue;
+                string key = ruid + ":" + (long)rdev;
+                if (!arrivals.ContainsKey(key))
+                    arrivals.Add(key, rms / 1000d);
+            }
+
             var list = new List<Pose>(100000);
             foreach (string line in File.ReadLines(path))
             {
@@ -114,9 +135,13 @@ namespace LetsPiu.Character.Uwb
                     !TryNumber(line, "\"x\":", r, out double x) ||
                     !TryNumber(line, "\"z\":", r, out double z))
                     continue;
+                double arrival = ms / 1000d;
+                if (TryQuoted(line, "\"uid\":\"", "\"", out string uid) &&
+                    arrivals.TryGetValue(uid + ":" + (long)dev, out double arr))
+                    arrival = arr;
                 list.Add(new Pose
                 {
-                    arrival = ms / 1000d,
+                    arrival = arrival,
                     id = (int)id,
                     deviceTime = (long)dev,
                     raw = new Vector3((float)x, 0f, (float)z)
@@ -125,6 +150,20 @@ namespace LetsPiu.Character.Uwb
 
             list.Sort((a, b) => a.arrival.CompareTo(b.arrival));
             return list;
+        }
+
+        static bool TryQuoted(string s, string key, string end, out string v)
+        {
+            v = null;
+            int i = s.IndexOf(key, StringComparison.Ordinal);
+            if (i < 0)
+                return false;
+            i += key.Length;
+            int j = s.IndexOf(end, i, StringComparison.Ordinal);
+            if (j < 0)
+                return false;
+            v = s.Substring(i, j - i);
+            return true;
         }
 
         static bool TryNumber(string s, string key, int from, out double v)
@@ -139,6 +178,9 @@ namespace LetsPiu.Character.Uwb
                 j++;
             return double.TryParse(s.Substring(i, j - i), NumberStyles.Float, CultureInfo.InvariantCulture, out v);
         }
+
+        // 离线分析用：每帧回调 (id, 回放时刻, 显示位置, 同时刻 raw)
+        public static Action<int, double, Vector2, Vector2> FrameTap;
 
         public static Result Run(List<Pose> poses, Variant v, UwbVenueWalkGrid wallGrid)
         {
@@ -156,6 +198,7 @@ namespace LetsPiu.Character.Uwb
             var times = new List<double>(32);
             var offsets = new List<float>(200000);
             var speeds = new List<float>(400000);
+            var accels = new List<float>(400000);
             long frames = 0;
             long inWall = 0;
 
@@ -216,11 +259,23 @@ namespace LetsPiu.Character.Uwb
                     if (!hadDisplay || now - tr.firstArrival < WarmupSec || now - tr.lastArrival > GoneSec)
                         continue;
 
-                    float speed = Vector2.Distance(tr.display, prevDisplay) / (float)FrameSec;
+                    Vector2 vel = (tr.display - prevDisplay) / (float)FrameSec;
+                    float speed = vel.magnitude;
+                    if (tr.hasVel)
+                        accels.Add(Vector2.Distance(vel, tr.lastVel) / (float)FrameSec);
+                    tr.lastVel = vel;
+                    tr.hasVel = true;
                     Vector2 rawRef = RawAt(tr, rt);
+                    FrameTap?.Invoke(id, rt - t0, tr.display, rawRef);
                     float rawSpeed = Vector2.Distance(RawAt(tr, rt + 0.5d), RawAt(tr, rt - 0.5d));
                     frames++;
                     speeds.Add(speed);
+                    // 弹跳：单帧走出 PopStepM 以上而 raw 同期慢走（人做不到的瞬移）
+                    if (speed * (float)FrameSec > PopStepM && (rawSpeed < 2f || speed > 8f))
+                    {
+                        res.pops++;
+                        res.events.Add($"pop id={id} t={rt - t0:0.00} step={speed * (float)FrameSec:0.00} at=({tr.display.x:0.00},{tr.display.y:0.00}) rawSpd={rawSpeed:0.0}");
+                    }
                     if (rawSpeed > MovingRawSpeed)
                         offsets.Add(Vector2.Distance(tr.display, rawRef));
                     if (wallGrid != null && !wallGrid.IsWalkableVenue(tr.display.x, tr.display.y))
@@ -277,6 +332,9 @@ namespace LetsPiu.Character.Uwb
             res.seconds = poses[poses.Count - 1].arrival - t0;
             offsets.Sort();
             speeds.Sort();
+            accels.Sort();
+            res.accelP95 = Pct(accels, 0.95f);
+            res.accelP99 = Pct(accels, 0.99f);
             res.offsetP50 = Pct(offsets, 0.5f);
             res.offsetP95 = Pct(offsets, 0.95f);
             res.offsetMax = offsets.Count > 0 ? offsets[offsets.Count - 1] : 0f;
@@ -285,11 +343,11 @@ namespace LetsPiu.Character.Uwb
             res.inWallPct = frames > 0 ? 100d * inWall / frames : 0d;
             if (corr != null)
             {
-                res.plans = corr.Plans;
-                res.planCapped = corr.PlanSpeedCapped;
+                res.detours = corr.PathDetours;
                 res.compJumps = corr.CompJumps;
-                res.jumpRamps = corr.JumpRamps;
-                res.spikes = corr.SpikeHeld;
+                res.reacquires = corr.Reacquires;
+                res.catchCapped = corr.CatchUpCapped;
+                res.breaks = corr.DecisionBreaks;
             }
 
             return res;
@@ -431,13 +489,13 @@ namespace LetsPiu.Character.Uwb
             sb.Append("### ").Append(session).Append('\n');
             if (first != null)
                 sb.Append($"标签 {first.players} 个，时长 {first.seconds:0}s\n\n");
-            sb.Append("| 方案 | 落后冲刺(raw跳变/断档追回/其他) | 冲刺总秒 | 卡住次数 | 卡住总秒 | 偏离raw p50 | p95 | max | 速度p99 | 速度max | 进墙帧% | 规划/限速/跳区/跳变过渡/飞点 |\n");
-            sb.Append("|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+            sb.Append("| 方案 | 落后冲刺(raw跳变/断档追回/其他) | 冲刺总秒 | 卡住次数 | 卡住总秒 | 偏离raw p50 | p95 | max | 速度p99 | 速度max | 加速度p95 | p99 | 弹跳帧 | 进墙帧% | 补路/跳区/重新起始/追赶限速/定案断点 |\n");
+            sb.Append("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
             foreach (Result r in results)
             {
                 sb.Append($"| {r.name} | {r.rushes} ({r.rushRawJump}/{r.rushGap}/{r.rushes - r.rushRawJump - r.rushGap}) | {r.rushSec:0.0} | {r.freezes} | {r.freezeSec:0.0} | " +
-                          $"{r.offsetP50:0.00} | {r.offsetP95:0.00} | {r.offsetMax:0.0} | {r.speedP99:0.0} | {r.speedMax:0.0} | " +
-                          $"{r.inWallPct:0.00} | {r.plans}/{r.planCapped}/{r.compJumps}/{r.jumpRamps}/{r.spikes} |\n");
+                          $"{r.offsetP50:0.00} | {r.offsetP95:0.00} | {r.offsetMax:0.0} | {r.speedP99:0.0} | {r.speedMax:0.0} | {r.accelP95:0.0} | {r.accelP99:0.0} | {r.pops} | " +
+                          $"{r.inWallPct:0.00} | {r.detours}/{r.compJumps}/{r.reacquires}/{r.catchCapped}/{r.breaks} |\n");
             }
             sb.Append('\n');
             return sb.ToString();

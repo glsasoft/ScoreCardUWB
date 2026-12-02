@@ -2336,7 +2336,7 @@ MonoBehaviour:
   pushAllInterval: 0.1
   enableCorrection: 1
   correctionLagFrames: 0
-  correctionGridCell: 0.25
+  correctionGridCell: 0.1
   livePresentationDelaySec: 2.5
   correctionLookaheadSec: 2
   correctionDebugDraw: 1

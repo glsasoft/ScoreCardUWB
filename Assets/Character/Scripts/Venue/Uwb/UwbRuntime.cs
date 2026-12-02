@@ -72,7 +72,8 @@ namespace LetsPiu.Character.Uwb
 
         [Header("渲染前纠偏（统一表现延迟，默认 2s）")]
         [SerializeField] bool enableCorrection = true;
-        [SerializeField] float correctionGridCell = 0.25f;
+        [Tooltip("纠偏网格格子（米）。格子越大墙被画得越厚，0.25 会把门洞和窄道堵死")]
+        [SerializeField] float correctionGridCell = 0.1f;
         [Tooltip("所有玩家统一的总表现延迟（秒）= 纠偏提前看 + 播放缓冲。以本地 uwb_config.json 为准")]
         [SerializeField] float livePresentationDelaySec = 2.5f;
         [Tooltip("纠偏提前看（秒）：纠偏处理每个点时能看到之后这么久的 raw，绕障碍时一次规划到前方出口")]
@@ -97,7 +98,7 @@ namespace LetsPiu.Character.Uwb
         UwbVenueBridge _bridge;
         UwbRecorder _recorder;
         UwbSessionTrace _sessionTrace;
-        public const float CorrectionAgentRadiusM = 0.05f;
+        public const float CorrectionAgentRadiusM = 0f;
         public const float MinPresentationDelaySec = 0.5f;
         public const float MaxPresentationDelaySec = 6f;
         UwbPositionCorrector _corrector;
@@ -240,10 +241,7 @@ namespace LetsPiu.Character.Uwb
                     $"[UwbCorrect] out={_corrector.Outputs} moved>0.3m={_corrector.Moved} " +
                     $"avgShift={(_corrector.SumDisplacement / _corrector.Outputs):0.###}m " +
                     $"maxShift={_corrector.MaxDisplacement:0.##}m reacq={_corrector.Reacquires} " +
-                    $"segBlock={_corrector.SegmentBlocked} detour={_corrector.PathDetours} " +
-                    $"stopWall={_corrector.SideFlipBlocked} spikeHold={_corrector.SpikeHeld} " +
-                    $"spikeOk={_corrector.SpikeAccepted} compJump={_corrector.CompJumps} " +
-                    $"jumpRamp={_corrector.JumpRamps} plans={_corrector.Plans} planCapped={_corrector.PlanSpeedCapped} " +
+                    $"detour={_corrector.PathDetours} compJump={_corrector.CompJumps} catchCap={_corrector.CatchUpCapped} " +
                     $"lookahead={_corrector.LookaheadSec:0.##}s");
                 _corrector.ResetStats();
             }
@@ -817,9 +815,28 @@ namespace LetsPiu.Character.Uwb
                 _physGrid = UwbVenueWalkGrid.BuildForMap(
                     space, mockAreaX, mockAreaY, correctionGridCell, Layer.Obstacles, CorrectionAgentRadiusM,
                     Mathf.Max(0f, correctionObstructPadM));
+                if (_recordJsonl && _physGrid != null)
+                    ExportGrid(_physGrid);
             }
 
             return _physGrid;
+        }
+
+        // 供离线评测复用同一张网格
+        void ExportGrid(UwbVenueWalkGrid grid)
+        {
+            try
+            {
+                string dir = Path.Combine(RecordDirectory, "eval");
+                Directory.CreateDirectory(dir);
+                string path = Path.Combine(dir, "grid_runtime.txt");
+                File.WriteAllText(path, grid.ToText());
+                Debug.Log("[UwbRuntime] grid exported " + path);
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning("[UwbRuntime] grid export failed: " + e.Message);
+            }
         }
 
         /// <summary>设置面板「显示纠偏网格」：打包后也可见，只在本次运行生效。</summary>
