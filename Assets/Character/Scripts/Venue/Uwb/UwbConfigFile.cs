@@ -52,14 +52,10 @@ namespace LetsPiu.Character.Uwb
         public bool drawCorrectionGrid = false;
         /// <summary>场景中黄色原始定位点柱，默认开。</summary>
         public bool showRawPositionMarker = true;
-        /// <summary>记录 jsonl（真机按日 raw + 会话日志）。打包默认关，Editor 默认开。</summary>
+        /// <summary>记录 jsonl（真机按日 raw + 会话日志）。默认关，仅调试时在系统设置里打开，开关保存在 uwb_config.json。</summary>
         public bool recordJsonl = DefaultRecordJsonl;
 
-#if UNITY_EDITOR
-        public const bool DefaultRecordJsonl = true;
-#else
         public const bool DefaultRecordJsonl = false;
-#endif
     }
 
     public static class UwbConfigFile
