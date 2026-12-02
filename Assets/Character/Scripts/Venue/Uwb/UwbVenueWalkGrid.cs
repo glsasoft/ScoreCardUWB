@@ -12,6 +12,7 @@ namespace LetsPiu.Character.Uwb
     {
         const float DefaultCell = 0.5f;
         const float SampleHeightMeters = 0.25f;
+        const float SampleHalfHeightMeters = 0.1f;
         // 略减小半径，避免窄门被采成断连，便于跨区漫游
         const float AgentRadiusMeters = 0.22f;
         const float ObstructClearanceMeters = 0.12f;
@@ -51,6 +52,8 @@ namespace LetsPiu.Character.Uwb
         public int WalkableCount => _walkableCells.Count;
         public int NearWallCount => _nearWallCells.Count;
         public int ComponentCount => _cellsByComponent.Count;
+        /// <summary>构建时判为外墙以外（连到网格边缘）而清掉的格数；-1 表示外墙有缺口未清。</summary>
+        public int OutsideCleared { get; private set; }
         public float CellSize => _cell;
         public float OriginX => _originX;
         public float OriginZ => _originZ;
@@ -108,6 +111,7 @@ namespace LetsPiu.Character.Uwb
             _cols = cols;
             _rows = rows;
             _walkable = walkable;
+            OutsideCleared = ClearOutside(walkable, cols, rows);
             _nearWall = new bool[walkable.Length];
             _component = new int[walkable.Length];
             for (int i = 0; i < _component.Length; i++)
@@ -124,6 +128,95 @@ namespace LetsPiu.Character.Uwb
         }
 
         /// <summary>
+        /// 网格四周留了边距，外墙以外也是可走格，raw 贴外墙抖动时会被投影/跳到墙外。
+        /// 从网格边缘洪水填充，连到边缘的可走格都算场外清掉；场内剩不到四分之一说明外墙有缺口、场内被一起淹了，放弃不清。
+        /// </summary>
+        static int ClearOutside(bool[] walkable, int cols, int rows)
+        {
+            var outside = new bool[walkable.Length];
+            var stack = new Stack<int>(256);
+            for (int x = 0; x < cols; x++)
+            {
+                Seed(x, 0);
+                Seed(x, rows - 1);
+            }
+            for (int z = 0; z < rows; z++)
+            {
+                Seed(0, z);
+                Seed(cols - 1, z);
+            }
+
+            int count = 0;
+            while (stack.Count > 0)
+            {
+                int i = stack.Pop();
+                count++;
+                int cx = i % cols;
+                int cz = i / cols;
+                for (int k = 0; k < 4; k++)
+                    Seed(cx + OrthDx[k], cz + OrthDz[k]);
+            }
+
+            int total = 0;
+            for (int i = 0; i < walkable.Length; i++)
+            {
+                if (walkable[i])
+                    total++;
+            }
+            if (count == 0)
+                return 0;
+            if ((total - count) * 4 < total)
+                return -1;
+            for (int i = 0; i < walkable.Length; i++)
+            {
+                if (outside[i])
+                    walkable[i] = false;
+            }
+            return count;
+
+            void Seed(int x, int z)
+            {
+                if (x < 0 || z < 0 || x >= cols || z >= rows)
+                    return;
+                int i = z * cols + x;
+                if (!walkable[i] || outside[i])
+                    return;
+                outside[i] = true;
+                stack.Push(i);
+            }
+        }
+
+        /// <summary>导出为文本（首行 originX originZ cell cols rows，次行每格 0/1），供离线评测复用同一张网格。</summary>
+        public string ToText()
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var sb = new System.Text.StringBuilder(_walkable.Length + 64);
+            sb.Append(_originX.ToString("R", inv)).Append(' ')
+                .Append(_originZ.ToString("R", inv)).Append(' ')
+                .Append(_cell.ToString("R", inv)).Append(' ')
+                .Append(_cols).Append(' ').Append(_rows).Append('\n');
+            for (int i = 0; i < _walkable.Length; i++)
+                sb.Append(_walkable[i] ? '1' : '0');
+            sb.Append('\n');
+            return sb.ToString();
+        }
+
+        public static UwbVenueWalkGrid FromText(string text)
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            string[] lines = text.Split('\n');
+            string[] h = lines[0].Trim().Split(' ');
+            int cols = int.Parse(h[3], inv);
+            int rows = int.Parse(h[4], inv);
+            string cells = lines[1].Trim();
+            var walkable = new bool[cols * rows];
+            for (int i = 0; i < walkable.Length; i++)
+                walkable[i] = cells[i] == '1';
+            return new UwbVenueWalkGrid(
+                float.Parse(h[0], inv), float.Parse(h[1], inv), float.Parse(h[2], inv), cols, rows, walkable);
+        }
+
+        /// <summary>
         /// 按 WallBox/障碍箱包围盒自动覆盖整张地图（允许不对称），避免中心对称裁切漏掉半边场地。
         /// </summary>
         public static UwbVenueWalkGrid BuildForMap(
@@ -132,7 +225,8 @@ namespace LetsPiu.Character.Uwb
             float fallbackAreaZ = 24f,
             float cellSize = DefaultCell,
             int mapLayer = Layer.Obstacles,
-            float agentRadius = AgentRadiusMeters)
+            float agentRadius = AgentRadiusMeters,
+            float obstructPad = AgentRadiusMeters + ObstructClearanceMeters)
         {
             if (space == null)
                 return null;
@@ -160,7 +254,7 @@ namespace LetsPiu.Character.Uwb
                 Debug.LogWarning("[UwbWalkGrid] 无法估地图包围盒，回退中心对称区域");
             }
 
-            return BuildRect(space, originX, originZ, sizeX, sizeZ, cellSize, mapLayer, agentRadius);
+            return BuildRect(space, originX, originZ, sizeX, sizeZ, cellSize, mapLayer, agentRadius, obstructPad);
         }
 
         public static UwbVenueWalkGrid Build(
@@ -183,14 +277,21 @@ namespace LetsPiu.Character.Uwb
             float sizeZ,
             float cellSize,
             int mapLayer,
-            float agentRadius = AgentRadiusMeters)
+            float agentRadius = AgentRadiusMeters,
+            float obstructPad = AgentRadiusMeters + ObstructClearanceMeters)
         {
-            float cell = Mathf.Max(0.25f, cellSize);
+            float cell = Mathf.Max(0.05f, cellSize);
             int cols = Mathf.Max(2, Mathf.CeilToInt(sizeX / cell));
             int rows = Mathf.Max(2, Mathf.CeilToInt(sizeZ / cell));
             var walkable = new bool[cols * rows];
             int layerMask = 1 << mapLayer;
-            float radiusWorld = agentRadius * Mathf.Max(0.0001f, space.unityUnitsPerMeter);
+            float scale = Mathf.Max(0.0001f, space.unityUnitsPerMeter);
+            // 整格方盒（外扩人体半径）碰到任何碰撞体就算不可走：薄墙落在两个格心之间也不会漏
+            float half = (cell * 0.5f + Mathf.Max(0f, agentRadius)) * scale;
+            var halfExtents = new Vector3(half, SampleHalfHeightMeters * scale, half);
+            Vector3 origin0 = space.ToWorld(Vector3.zero);
+            Quaternion rot = Quaternion.LookRotation(
+                space.ToWorld(Vector3.forward) - origin0, space.ToWorld(Vector3.up) - origin0);
 
             for (int z = 0; z < rows; z++)
             {
@@ -199,18 +300,20 @@ namespace LetsPiu.Character.Uwb
                     float vx = originX + (x + 0.5f) * cell;
                     float vz = originZ + (z + 0.5f) * cell;
                     Vector3 world = space.ToWorld(new Vector3(vx, SampleHeightMeters, vz));
-                    bool blocked = IsBlocked(world, radiusWorld, layerMask);
+                    bool blocked = IsBlocked(world, halfExtents, rot, layerMask);
                     walkable[Index(x, z, cols)] = !blocked;
                 }
             }
 
-            int stamped = StampObstructBoxes(space, walkable, originX, originZ, cell, cols, rows);
+            int stamped = StampObstructBoxes(space, walkable, originX, originZ, cell, cols, rows, obstructPad);
             var grid = new UwbVenueWalkGrid(originX, originZ, cell, cols, rows, walkable);
             Debug.Log(
                 $"[UwbWalkGrid] build cells={cols}x{rows} origin=({originX:0.##},{originZ:0.##}) " +
                 $"walkable={grid.WalkableCount}/{walkable.Length} nearWall={grid.NearWallCount} " +
                 $"components={grid.ComponentCount} largest={grid.LargestComponentSize} " +
-                $"obstructStamped={stamped} cell={cell}");
+                $"obstructStamped={stamped} outsideCleared={grid.OutsideCleared} cell={cell}");
+            if (grid.OutsideCleared < 0)
+                Debug.LogWarning("[UwbWalkGrid] 外墙有缺口，场外区域未清除（玩家可能被投影到墙外）");
             return grid;
         }
 
@@ -230,7 +333,8 @@ namespace LetsPiu.Character.Uwb
                 for (int i = 0; i < transforms.Length; i++)
                 {
                     Transform t = transforms[i];
-                    bool isWall = t.name.StartsWith("WallBox_", System.StringComparison.Ordinal);
+                    // 含 FootBall2 的「Wall」「Wall (1)」：漏掉外墙会让网格边缘切进场内，场外区域清不掉
+                    bool isWall = t.name.StartsWith("Wall", System.StringComparison.Ordinal);
                     bool isBox = t.name.StartsWith(ObstructNamePrefix, System.StringComparison.Ordinal);
                     if (!isWall && !isBox)
                         continue;
@@ -291,7 +395,8 @@ namespace LetsPiu.Character.Uwb
             float originZ,
             float cell,
             int cols,
-            int rows)
+            int rows,
+            float pad)
         {
             var boxes = new List<Bounds>(8);
             var roots = UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects();
@@ -322,8 +427,6 @@ namespace LetsPiu.Character.Uwb
             if (boxes.Count == 0)
                 return 0;
 
-            // 障碍箱的外扩与墙体半径无关：不同网格（Mock 漫游/纠偏）里箱子间的缝隙要一致，否则拓扑对不上
-            float pad = AgentRadiusMeters + ObstructClearanceMeters;
             int blockedCells = 0;
             for (int bi = 0; bi < boxes.Count; bi++)
             {
@@ -357,8 +460,61 @@ namespace LetsPiu.Character.Uwb
                 }
             }
 
-            Debug.Log($"[UwbWalkGrid] stamped obstruct boxes={boxes.Count} cells={blockedCells}");
+            Debug.Log($"[UwbWalkGrid] stamped obstruct boxes={boxes.Count} cells={blockedCells} pad={pad:0.##}m");
             return boxes.Count;
+        }
+
+        /// <summary>
+        /// 调试用地面网格（世界坐标，顶点色）：不可走红色；可走格按连通区着色（最大连通区绿色）。
+        /// </summary>
+        public Mesh BuildDebugMesh(VenueSpace space, float heightMeters = 0.05f)
+        {
+            if (space == null || !Ready)
+                return null;
+
+            int count = _cols * _rows;
+            var verts = new Vector3[count * 4];
+            var colors = new Color[count * 4];
+            var tris = new int[count * 6];
+            float h = _cell * 0.45f;
+            Color blocked = new Color(1f, 0.1f, 0.1f, 0.4f);
+            Color main = new Color(0.1f, 1f, 0.2f, 0.15f);
+            for (int i = 0; i < count; i++)
+            {
+                Color c;
+                if (!_walkable[i])
+                    c = blocked;
+                else if (_component[i] == _largestComponent)
+                    c = main;
+                else
+                {
+                    c = Color.HSVToRGB((_component[i] * 0.137f + 0.5f) % 1f, 0.9f, 1f);
+                    c.a = 0.5f;
+                }
+
+                CellCenter(i, out float vx, out float vz);
+                int v = i * 4;
+                verts[v] = space.ToWorld(new Vector3(vx - h, heightMeters, vz - h));
+                verts[v + 1] = space.ToWorld(new Vector3(vx - h, heightMeters, vz + h));
+                verts[v + 2] = space.ToWorld(new Vector3(vx + h, heightMeters, vz + h));
+                verts[v + 3] = space.ToWorld(new Vector3(vx + h, heightMeters, vz - h));
+                colors[v] = colors[v + 1] = colors[v + 2] = colors[v + 3] = c;
+                int t = i * 6;
+                tris[t] = v;
+                tris[t + 1] = v + 1;
+                tris[t + 2] = v + 2;
+                tris[t + 3] = v;
+                tris[t + 4] = v + 2;
+                tris[t + 5] = v + 3;
+            }
+
+            var mesh = new Mesh { name = "UwbWalkGridDebug" };
+            mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+            mesh.vertices = verts;
+            mesh.colors = colors;
+            mesh.triangles = tris;
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         public bool IsWalkableVenue(float venueX, float venueZ)
@@ -366,6 +522,114 @@ namespace LetsPiu.Character.Uwb
             if (!TryVenueToCell(venueX, venueZ, out int cx, out int cz))
                 return false;
             return _walkable[Index(cx, cz, _cols)];
+        }
+
+        /// <summary>
+        /// 把点吸到最近可走格中心。实时纠偏穿墙时用，不做路径爬行。
+        /// </summary>
+        public bool TrySnapToWalkable(float venueX, float venueZ, out Vector2 venueXz)
+        {
+            venueXz = default;
+            if (!TryNearestWalkable(venueX, venueZ, out int cell))
+                return false;
+            CellCenter(cell, out venueXz.x, out venueXz.y);
+            return true;
+        }
+
+        /// <summary>
+        /// 投影到离 raw 最近的可走点（沿 raw→最近格心二分），避免直接钉格心造成走动抖动。
+        /// </summary>
+        public bool TryProjectToWalkable(float venueX, float venueZ, out Vector2 venueXz)
+        {
+            return TryProjectToWalkable(venueX, venueZ, preferComponent: -999, out venueXz);
+        }
+
+        /// <summary>
+        /// preferComponent≥0 时优先吸到同一连通分量（避免墙内点被吸到墙对面）。
+        /// </summary>
+        public bool TryProjectToWalkable(float venueX, float venueZ, int preferComponent, out Vector2 venueXz)
+        {
+            venueXz = default;
+            if (IsWalkableVenue(venueX, venueZ))
+            {
+                venueXz = new Vector2(venueX, venueZ);
+                return true;
+            }
+
+            var raw = new Vector2(venueX, venueZ);
+            if (preferComponent >= 0 &&
+                TryNearestWalkablePoint(raw, float.PositiveInfinity, (c, q) => _component[c] == preferComponent, out venueXz))
+                return true;
+            return TryNearestWalkablePoint(raw, float.PositiveInfinity, null, out venueXz);
+        }
+
+        /// <summary>
+        /// 离 p 最近的可走点（落在可走格边界上，连续变化，不按格心跳格）。accept(格, 候选点) 非空时只要满足条件的；
+        /// maxDist 内找不到返回 false。可走格整格离墙至少人体半径，所以格边界点也安全。
+        /// </summary>
+        public bool TryNearestWalkablePoint(Vector2 p, float maxDist, System.Func<int, Vector2, bool> accept, out Vector2 best)
+        {
+            best = default;
+            float fx = (p.x - _originX) / _cell;
+            float fz = (p.y - _originZ) / _cell;
+            int px = Mathf.FloorToInt(fx);
+            int pz = Mathf.FloorToInt(fz);
+            float bestD2 = maxDist < float.PositiveInfinity ? maxDist * maxDist : float.PositiveInfinity;
+            bool found = false;
+            const float inset = 1e-3f;
+            int maxR = Mathf.Max(_cols, _rows) + Mathf.Max(Mathf.Abs(px), Mathf.Abs(pz));
+            for (int r = 0; r <= maxR; r++)
+            {
+                float ringMin = (r - 1) * _cell;
+                if (ringMin > 0f && ringMin * ringMin > bestD2)
+                    break;
+                for (int dz = -r; dz <= r; dz++)
+                {
+                    int step = dz == -r || dz == r ? 1 : 2 * r;
+                    for (int dx = -r; dx <= r; dx += Mathf.Max(1, step))
+                    {
+                        int cx = px + dx;
+                        int cz = pz + dz;
+                        if (cx < 0 || cz < 0 || cx >= _cols || cz >= _rows)
+                            continue;
+                        int idx = Index(cx, cz, _cols);
+                        if (!_walkable[idx])
+                            continue;
+                        float x0 = _originX + cx * _cell;
+                        float z0 = _originZ + cz * _cell;
+                        var q = new Vector2(
+                            Mathf.Clamp(p.x, x0 + inset, x0 + _cell - inset),
+                            Mathf.Clamp(p.y, z0 + inset, z0 + _cell - inset));
+                        float d2 = (q - p).sqrMagnitude;
+                        if (d2 < bestD2 && (accept == null || accept(idx, q)))
+                        {
+                            bestD2 = d2;
+                            best = q;
+                            found = true;
+                        }
+                    }
+                }
+            }
+
+            return found;
+        }
+
+        public bool TryGetComponentId(float venueX, float venueZ, out int componentId)
+        {
+            componentId = -1;
+            if (!TryResolveCell(venueX, venueZ, out int cell))
+                return false;
+            if (!_walkable[cell])
+                return false;
+            componentId = _component[cell];
+            return componentId >= 0;
+        }
+
+        public bool SameComponent(float ax, float az, float bx, float bz)
+        {
+            return TryGetComponentId(ax, az, out int ca) &&
+                   TryGetComponentId(bx, bz, out int cb) &&
+                   ca == cb;
         }
 
         /// <summary>
@@ -405,13 +669,13 @@ namespace LetsPiu.Character.Uwb
         /// </summary>
         bool SegmentClear(Vector2 a, Vector2 b)
         {
+            if (!SegmentWalkable(a, b))
+                return false;
             float len = Vector2.Distance(a, b);
             int n = Mathf.Max(1, Mathf.CeilToInt(len / (_cell * 0.5f)));
             for (int i = 1; i <= n; i++)
             {
                 Vector2 p = Vector2.Lerp(a, b, i / (float)n);
-                if (!IsWalkableVenue(p.x, p.y))
-                    return false;
                 if (Vector2.Distance(p, a) > _cell && Vector2.Distance(p, b) > _cell &&
                     IsNearWall(p.x, p.y))
                     return false;
@@ -421,16 +685,81 @@ namespace LetsPiu.Character.Uwb
         }
 
         /// <summary>
-        /// 线段 a→b 是否全程落在可走格内（半格步长采样），用来判断是否穿墙/穿角。
+        /// 线段 a→b 经过的每一格都可走（逐格遍历，不漏擦角的格），用来判断是否穿墙/穿角。
+        /// 恰好穿过格角时两侧格不查：可走格整格离墙至少人体半径，格角也安全。
         /// </summary>
         public bool SegmentWalkable(Vector2 a, Vector2 b)
         {
+            float fx0 = (a.x - _originX) / _cell;
+            float fz0 = (a.y - _originZ) / _cell;
+            float fx1 = (b.x - _originX) / _cell;
+            float fz1 = (b.y - _originZ) / _cell;
+            int x = Mathf.FloorToInt(fx0);
+            int z = Mathf.FloorToInt(fz0);
+            int x1 = Mathf.FloorToInt(fx1);
+            int z1 = Mathf.FloorToInt(fz1);
+            if (!IsWalkableCell(x, z))
+                return false;
+
+            float dx = fx1 - fx0;
+            float dz = fz1 - fz0;
+            int sx = dx > 0f ? 1 : -1;
+            int sz = dz > 0f ? 1 : -1;
+            float tdx = Mathf.Abs(dx) > 1e-9f ? 1f / Mathf.Abs(dx) : float.PositiveInfinity;
+            float tdz = Mathf.Abs(dz) > 1e-9f ? 1f / Mathf.Abs(dz) : float.PositiveInfinity;
+            float tmx = float.IsInfinity(tdx) ? float.PositiveInfinity : (dx > 0f ? x + 1 - fx0 : fx0 - x) * tdx;
+            float tmz = float.IsInfinity(tdz) ? float.PositiveInfinity : (dz > 0f ? z + 1 - fz0 : fz0 - z) * tdz;
+
+            int steps = Mathf.Abs(x1 - x) + Mathf.Abs(z1 - z);
+            for (int i = 0; i < steps; i++)
+            {
+                if (tmx < tmz)
+                {
+                    x += sx;
+                    tmx += tdx;
+                }
+                else if (tmz < tmx)
+                {
+                    z += sz;
+                    tmz += tdz;
+                }
+                else
+                {
+                    x += sx;
+                    z += sz;
+                    tmx += tdx;
+                    tmz += tdz;
+                    i++;
+                }
+
+                if (!IsWalkableCell(x, z))
+                    return false;
+            }
+
+            return true;
+        }
+
+        bool IsWalkableCell(int cx, int cz)
+        {
+            return cx >= 0 && cz >= 0 && cx < _cols && cz < _rows && _walkable[Index(cx, cz, _cols)];
+        }
+
+        /// <summary>
+        /// 更严的线段检测：1/4 格采样，且中段不能贴墙擦角（避免「看起来可走、实际穿箱」）。
+        /// </summary>
+        public bool SegmentWalkableStrict(Vector2 a, Vector2 b)
+        {
+            if (!SegmentWalkable(a, b))
+                return false;
             float len = Vector2.Distance(a, b);
-            int n = Mathf.Max(1, Mathf.CeilToInt(len / (_cell * 0.5f)));
+            int n = Mathf.Max(1, Mathf.CeilToInt(len / (_cell * 0.25f)));
             for (int i = 1; i <= n; i++)
             {
                 Vector2 p = Vector2.Lerp(a, b, i / (float)n);
-                if (!IsWalkableVenue(p.x, p.y))
+                if (len > _cell &&
+                    Vector2.Distance(p, a) > _cell * 0.5f &&
+                    Vector2.Distance(p, b) > _cell * 0.5f &&
+                    IsNearWall(p.x, p.y))
                     return false;
             }
 
@@ -1060,37 +1389,28 @@ namespace LetsPiu.Character.Uwb
             }
 
             int total = _cols * _rows;
-            var cameFrom = new int[total];
-            var gScore = new float[total];
-            var closed = new bool[total];
-            for (int i = 0; i < total; i++)
+            if (_searchStamp == null || _searchStamp.Length != total)
             {
-                cameFrom[i] = -1;
-                gScore[i] = float.PositiveInfinity;
+                _searchStamp = new int[total];
+                _cameFrom = new int[total];
+                _gScore = new float[total];
+                _closed = new bool[total];
+                _searchGen = 0;
             }
 
-            var open = new List<int>(64);
+            _searchGen++;
+            int[] cameFrom = _cameFrom;
+            float[] gScore = _gScore;
+            bool[] closed = _closed;
+            Touch(start);
             gScore[start] = 0f;
-            open.Add(start);
+            _open.Clear();
+            HeapPush(start, Heuristic(start, goal));
 
             bool found = false;
-            while (open.Count > 0)
+            while (_open.Count > 0)
             {
-                int bestI = 0;
-                float bestF = float.PositiveInfinity;
-                for (int i = 0; i < open.Count; i++)
-                {
-                    int n = open[i];
-                    float f = gScore[n] + Heuristic(n, goal);
-                    if (f < bestF)
-                    {
-                        bestF = f;
-                        bestI = i;
-                    }
-                }
-
-                int current = open[bestI];
-                open.RemoveAt(bestI);
+                int current = HeapPop();
                 if (current == goal)
                 {
                     found = true;
@@ -1110,7 +1430,10 @@ namespace LetsPiu.Character.Uwb
                     if (nx < 0 || nz < 0 || nx >= _cols || nz >= _rows)
                         continue;
                     int ni = Index(nx, nz, _cols);
-                    if (!_walkable[ni] || closed[ni])
+                    if (!_walkable[ni])
+                        continue;
+                    Touch(ni);
+                    if (closed[ni])
                         continue;
                     if (NeighborDx[k] != 0 && NeighborDz[k] != 0)
                     {
@@ -1127,8 +1450,7 @@ namespace LetsPiu.Character.Uwb
                         continue;
                     cameFrom[ni] = current;
                     gScore[ni] = tentative;
-                    if (!open.Contains(ni))
-                        open.Add(ni);
+                    HeapPush(ni, tentative + Heuristic(ni, goal));
                 }
             }
 
@@ -1152,6 +1474,65 @@ namespace LetsPiu.Character.Uwb
             }
 
             return pathOut.Count > 0;
+        }
+
+        int[] _searchStamp;
+        int[] _cameFrom;
+        float[] _gScore;
+        bool[] _closed;
+        int _searchGen;
+        readonly List<KeyValuePair<float, int>> _open = new List<KeyValuePair<float, int>>(256);
+
+        void Touch(int i)
+        {
+            if (_searchStamp[i] == _searchGen)
+                return;
+            _searchStamp[i] = _searchGen;
+            _cameFrom[i] = -1;
+            _gScore[i] = float.PositiveInfinity;
+            _closed[i] = false;
+        }
+
+        void HeapPush(int cell, float f)
+        {
+            _open.Add(new KeyValuePair<float, int>(f, cell));
+            int i = _open.Count - 1;
+            while (i > 0)
+            {
+                int p = (i - 1) >> 1;
+                if (_open[p].Key <= _open[i].Key)
+                    break;
+                var t = _open[p];
+                _open[p] = _open[i];
+                _open[i] = t;
+                i = p;
+            }
+        }
+
+        int HeapPop()
+        {
+            int top = _open[0].Value;
+            int last = _open.Count - 1;
+            _open[0] = _open[last];
+            _open.RemoveAt(last);
+            int i = 0;
+            int n = _open.Count;
+            while (true)
+            {
+                int l = i * 2 + 1;
+                if (l >= n)
+                    break;
+                int r = l + 1;
+                int m = r < n && _open[r].Key < _open[l].Key ? r : l;
+                if (_open[i].Key <= _open[m].Key)
+                    break;
+                var t = _open[m];
+                _open[m] = _open[i];
+                _open[i] = t;
+                i = m;
+            }
+
+            return top;
         }
 
         void LabelComponents()
@@ -1328,9 +1709,9 @@ namespace LetsPiu.Character.Uwb
             return z * cols + x;
         }
 
-        static bool IsBlocked(Vector3 world, float radiusWorld, int layerMask)
+        static bool IsBlocked(Vector3 world, Vector3 halfExtents, Quaternion rot, int layerMask)
         {
-            Collider[] hits = Physics.OverlapSphere(world, radiusWorld, layerMask, QueryTriggerInteraction.Ignore);
+            Collider[] hits = Physics.OverlapBox(world, halfExtents, rot, layerMask, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < hits.Length; i++)
             {
                 Collider c = hits[i];

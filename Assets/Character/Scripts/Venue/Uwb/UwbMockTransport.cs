@@ -19,14 +19,26 @@ namespace LetsPiu.Character.Uwb
         const float StartStaggerMaxSec = 6f;
         const float DwellMinSec = 0.5f;
         const float DwellMaxSec = 3f;
-        const int GoalCandidateCount = 6;
+        const int GoalCandidateCount = 16;
+
+        // 场馆外墙范围（场馆坐标，松江万达地图）。共用网格的最大连通区包含墙外，
+        // Mock 的出生点、目标点都只从这个矩形内的可走点里取，人就不会跑到地图四周
+        const float ArenaMinX = -10f;
+        const float ArenaMaxX = 10.57f;
+        const float ArenaMinZ = -14.53f;
+        const float ArenaMaxZ = 5.85f;
+        const float ArenaInsetM = 0.3f;
+        // 两队复活点 = 场景里两门大炮的位置（场馆坐标）。team 0 红队（默认相机左下），team 1 蓝队（右上）
+        static readonly Vector2 RedCannonXz = new Vector2(10.5f, 4.6f);
+        static readonly Vector2 BlueCannonXz = new Vector2(-9.4f, -12.1f);
+        const float ArenaScanStepM = 0.25f;
         struct Agent
         {
             public string uid;
             public string deviceName;
             /// <summary>与 UwbTagRegistry 自动编号对齐的预期 playerId（MOCK0001→1）。</summary>
             public int playerId;
-            /// <summary>0=蓝（右上出生），1=红（左下出生）。</summary>
+            /// <summary>0=红（左下出生），1=蓝（右上出生）。</summary>
             public int team;
             public Vector3 pos;
             public Vector3 vel;
@@ -50,7 +62,26 @@ namespace LetsPiu.Character.Uwb
             public float jumpCd;
             public float jumpTimer;
             public Vector2 jumpOffset;
+
+            // 录制回放：不在回家、也不在追赶时，就按录制轨迹逐点发出
+            public bool rejoin;
+            public int trackIdx;
+            public float trackOffsetSec;
+            public float trackPrevT;
         }
+
+        // 录制轨迹：真实 UWB 原始坐标（未经 mapper），每个标签一条
+        sealed class Track
+        {
+            public float[] t;
+            public Vector3[] raw;
+            public Vector3[] vel;
+            public Vector2[] venue;
+        }
+
+        const string TrackResourceName = "UwbMockTrack";
+        const float RejoinSpeedMps = 3f;
+        const float RejoinCloseM = 2f;
 
         // 穿墙角：路线拐弯处输出点走弦线抄近路，削掉直角
         const float CornerLookNearM = 1.2f;
@@ -68,11 +99,22 @@ namespace LetsPiu.Character.Uwb
         const float JumpCdMinSec = 8f;
         const float JumpCdMaxSec = 25f;
 
+        // 真实 UWB 的原始坐标要经过「旋转 + 偏移」才到场馆坐标；Mock 的真值在场馆坐标，
+        // 发出前反推回原始坐标，管线看到的就和真机一致。对齐参数读已保存的 uwb_config.json，不依赖 UwbRuntime
+        UwbCoordinateMapper _map;
+        float _cos;
+        float _sin;
+        Track[] _tracks;
+        float _trackLen;
+        float _clock;
         readonly bool _simulateGlitch;
         int _cornerCuts;
         int _wallJumps;
 
-        readonly List<Vector2> _candBuf = new List<Vector2>(8);
+        readonly List<Vector2> _candBuf = new List<Vector2>(GoalCandidateCount);
+        // 矩形内可走点，且属于矩形内可走格最多的那个连通区
+        readonly List<Vector2> _arenaPts = new List<Vector2>(512);
+        int _arenaComp = -1;
 
         readonly int _tagCount;
         readonly float _areaX;
@@ -114,10 +156,14 @@ namespace LetsPiu.Character.Uwb
 
         public void Start()
         {
+            BuildArenaPoints();
+            LoadAlignment();
+            _tracks = _usePath ? LoadTracks() : null;
+            _clock = 0f;
             _agents = new Agent[_tagCount];
             for (int i = 0; i < _tagCount; i++)
             {
-                int team = i % 2; // 与 TagRegistry 默认 team=(_nextAutoId-1)%2 一致：0蓝 1红
+                int team = i % 2; // 与 TagRegistry 默认 team=(_nextAutoId-1)%2 一致：0红（T1、T3…）1蓝
                 Vector2 start = PickTeamSpawn(team);
                 _agents[i] = new Agent
                 {
@@ -133,9 +179,16 @@ namespace LetsPiu.Character.Uwb
                     salt = 1000 + i * 97,
                     pause = Random.Range(0.2f, StartStaggerMaxSec * 0.5f),
                     emit = new Vector3(start.x, start.y, 1.2f),
-                    jumpCd = Random.Range(JumpCdMinSec * 0.5f, JumpCdMaxSec)
+                    jumpCd = Random.Range(JumpCdMinSec * 0.5f, JumpCdMaxSec),
+                    // 标签不够用时循环复用，用不同时间偏移错开
+                    trackIdx = _tracks != null ? i % _tracks.Length : 0,
+                    trackOffsetSec = _tracks != null ? (i / _tracks.Length) * 37f : 0f
                 };
-                PlanNewGoal(ref _agents[i]);
+                // 回放模式：先在出生点停一会儿，再追到轨迹上
+                if (_tracks != null)
+                    _agents[i].rejoin = true;
+                else
+                    PlanNewGoal(ref _agents[i]);
             }
 
             var modeBehavior = UwbMockModeBehaviors.ApplyActiveMode();
@@ -145,9 +198,9 @@ namespace LetsPiu.Character.Uwb
             _running = true;
             Debug.Log(
                 $"[UwbMock] start tags={_tagCount} hz={(1f / _interval):0.#} " +
-                $"mode={(_usePath ? "A*-oneGoal" : "free-fallback")} " +
+                $"mode={(_tracks != null ? "recorded-track" : _usePath ? "A*-oneGoal" : "free-fallback")} " +
                 $"walkable={(_grid != null ? _grid.WalkableCount : 0)} " +
-                $"largest={(_grid != null ? _grid.LargestComponentSize : 0)} " +
+                $"largest={(_grid != null ? _grid.LargestComponentSize : 0)} arenaPts={_arenaPts.Count} " +
                 $"spawn=teamCorners battleMode={modeBehavior.ModeType}");
         }
 
@@ -166,10 +219,17 @@ namespace LetsPiu.Character.Uwb
 
             if (_usePath)
                 _grid.DecayGoalHeat(deltaTime);
+            _clock += deltaTime;
 
             for (int i = 0; i < _agents.Length; i++)
             {
                 UpdateReturnHomeFlag(ref _agents[i]);
+                if (_tracks != null)
+                {
+                    StepRecorded(ref _agents[i], i, deltaTime);
+                    continue;
+                }
+
                 Vector3 before = _agents[i].pos;
                 Step(ref _agents[i], deltaTime);
                 float moved = Vector2.Distance(
@@ -189,6 +249,9 @@ namespace LetsPiu.Character.Uwb
             long ms = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             for (int i = 0; i < _agents.Length; i++)
             {
+                // 跟着录制轨迹走的人已经在 StepRecorded 里按录制采样点发过了
+                if (_tracks != null && !_agents[i].returningHome && !_agents[i].rejoin)
+                    continue;
                 _cnt++;
                 RawMessageReceived?.Invoke(BuildPosJson(_agents[i], _cnt, ms));
             }
@@ -363,6 +426,8 @@ namespace LetsPiu.Character.Uwb
             {
                 if (a.returningHome)
                     PlanHome(ref a);
+                else if (a.rejoin)
+                    PlanRejoin(ref a);
                 else
                     PlanNewGoal(ref a);
                 if (a.path == null || a.path.Count == 0)
@@ -391,6 +456,13 @@ namespace LetsPiu.Character.Uwb
                         return;
                     }
 
+                    // 追赶走完一段：路径留空，由 StepRecorded 判断追上没有、没追上再规划下一段
+                    if (a.rejoin)
+                    {
+                        a.path.Clear();
+                        return;
+                    }
+
                     a.pause = Random.Range(DwellMinSec, DwellMaxSec);
                     PlanNewGoal(ref a);
                     return;
@@ -410,16 +482,17 @@ namespace LetsPiu.Character.Uwb
             }
 
             Vector3 dir = to / dist;
-            float step = a.speed * dt;
+            float spd = a.rejoin ? RejoinSpeedMps : a.speed;
+            float step = spd * dt;
             if (step >= dist)
             {
                 a.pos = target;
-                a.vel = dir * a.speed;
+                a.vel = dir * spd;
                 a.pathIndex++;
             }
             else
             {
-                a.vel = dir * a.speed;
+                a.vel = dir * spd;
                 a.pos += a.vel * dt;
             }
         }
@@ -463,9 +536,9 @@ namespace LetsPiu.Character.Uwb
                 return;
 
             Vector2 from = new Vector2(a.pos.x, a.pos.y);
-            if (!_grid.IsWalkableVenue(from.x, from.y))
+            if (!InArena(from))
             {
-                if (_grid.TryRandomUniformInLargestComponent(out Vector2 snap))
+                if (TryRandomArenaPoint(out Vector2 snap))
                 {
                     a.pos.x = snap.x;
                     a.pos.y = snap.y;
@@ -481,7 +554,9 @@ namespace LetsPiu.Character.Uwb
             for (int i = 0; i < n; i++)
             {
                 Vector2 goal = _candBuf[i];
-                if (!_grid.TryFindPath(from, goal, a.path, legSalt) || a.path.Count < 2)
+                if (!InArena(goal))
+                    continue;
+                if (!_grid.TryFindPath(from, goal, a.path, legSalt) || a.path.Count < 2 || !PathInArena(a.path))
                 {
                     a.path.Clear();
                     continue;
@@ -495,7 +570,7 @@ namespace LetsPiu.Character.Uwb
                 }
 
                 // 拉直：去掉 A* 格点阶梯，走出自然的直线 + 绕墙角
-                _grid.SimplifyPath(a.path);
+                SimplifyInArena(a.path);
 
                 _grid.AddGoalHeat(goal);
                 return;
@@ -522,14 +597,26 @@ namespace LetsPiu.Character.Uwb
             if (dead && allowHome && !a.returningHome)
             {
                 a.returningHome = true;
+                a.rejoin = false;
                 a.pause = 0f;
                 PlanHome(ref a);
             }
             else if ((!dead || !allowHome) && a.returningHome)
             {
                 a.returningHome = false;
-                a.pause = Random.Range(DwellMinSec, DwellMaxSec);
-                PlanNewGoal(ref a);
+                a.path.Clear();
+                a.pathIndex = 0;
+                if (_tracks != null)
+                {
+                    // 复活后从出生点追回录制轨迹
+                    a.rejoin = true;
+                    a.pause = 0f;
+                }
+                else
+                {
+                    a.pause = Random.Range(DwellMinSec, DwellMaxSec);
+                    PlanNewGoal(ref a);
+                }
             }
         }
 
@@ -541,7 +628,7 @@ namespace LetsPiu.Character.Uwb
             if (_usePath && _grid.TryFindPath(new Vector2(a.pos.x, a.pos.y), home, a.path, a.salt | 1)
                 && a.path.Count >= 2)
             {
-                _grid.SimplifyPath(a.path);
+                SimplifyInArena(a.path);
                 return;
             }
 
@@ -553,9 +640,8 @@ namespace LetsPiu.Character.Uwb
 
         Vector2 TeamHome(int team)
         {
-            // team 1 红 → 左下；team 0 蓝 → 右上
             bool topRight = team == 0;
-            if (_usePath && _grid.TryPickCornerSpawn(topRight, 1.5f, out Vector2 p))
+            if (TryPickArenaHome(team, 0f, out Vector2 p))
                 return p;
             float hx = _areaX * 0.5f - 1f;
             float hy = _areaY * 0.5f - 1f;
@@ -565,8 +651,7 @@ namespace LetsPiu.Character.Uwb
         Vector2 PickTeamSpawn(int team)
         {
             // 出生点附近随机散开，避免全叠在同一格
-            bool topRight = team == 0;
-            if (_usePath && _grid.TryPickCornerSpawn(topRight, 2.8f, out Vector2 p))
+            if (TryPickArenaHome(team, 2.8f, out Vector2 p))
                 return p;
             Vector2 home = TeamHome(team);
             return home + new Vector2(Random.Range(-2f, 2f), Random.Range(-2f, 2f));
@@ -591,7 +676,10 @@ namespace LetsPiu.Character.Uwb
                 _agents[i].path.Clear();
                 _agents[i].pathIndex = 0;
                 _agents[i].pause = Random.Range(0.15f, 1.2f);
-                PlanNewGoal(ref _agents[i]);
+                if (_tracks != null)
+                    _agents[i].rejoin = true;
+                else
+                    PlanNewGoal(ref _agents[i]);
             }
         }
 
@@ -600,8 +688,6 @@ namespace LetsPiu.Character.Uwb
             UwbMockBattleHooks.GetSpawnVenueXz = team => TeamHome(team);
             UwbMockBattleHooks.GetCannonVenueXz = team =>
             {
-                if (_usePath)
-                    return _grid.GetCornerAnchor(topRight: team == 0);
                 return TeamHome(team);
             };
             UwbMockBattleHooks.GetPlayerVenueXz = playerId =>
@@ -643,6 +729,131 @@ namespace LetsPiu.Character.Uwb
             UwbMockBattleHooks.ResetAllToTeamSpawns = null;
         }
 
+        void BuildArenaPoints()
+        {
+            _arenaPts.Clear();
+            _arenaComp = -1;
+            if (!_usePath)
+                return;
+
+            var ids = new List<int>(512);
+            var counts = new Dictionary<int, int>();
+            for (float z = ArenaMinZ + ArenaInsetM; z <= ArenaMaxZ - ArenaInsetM; z += ArenaScanStepM)
+            {
+                for (float x = ArenaMinX + ArenaInsetM; x <= ArenaMaxX - ArenaInsetM; x += ArenaScanStepM)
+                {
+                    if (!_grid.IsWalkableVenue(x, z) || !_grid.TryGetComponentId(x, z, out int id))
+                        continue;
+                    _arenaPts.Add(new Vector2(x, z));
+                    ids.Add(id);
+                    counts[id] = counts.TryGetValue(id, out int c) ? c + 1 : 1;
+                }
+            }
+
+            int best = 0;
+            foreach (var kv in counts)
+            {
+                if (kv.Value > best)
+                {
+                    best = kv.Value;
+                    _arenaComp = kv.Key;
+                }
+            }
+
+            for (int i = _arenaPts.Count - 1; i >= 0; i--)
+            {
+                if (ids[i] != _arenaComp)
+                    _arenaPts.RemoveAt(i);
+            }
+        }
+
+        // 没扫出场内点（网格没就绪）时不做限制
+        bool InArena(Vector2 p)
+        {
+            if (_arenaComp < 0)
+                return true;
+            if (p.x < ArenaMinX + ArenaInsetM || p.x > ArenaMaxX - ArenaInsetM ||
+                p.y < ArenaMinZ + ArenaInsetM || p.y > ArenaMaxZ - ArenaInsetM)
+                return false;
+            return _grid.TryGetComponentId(p.x, p.y, out int id) && id == _arenaComp;
+        }
+
+        bool PathInArena(List<Vector2> path)
+        {
+            for (int i = 0; i < path.Count; i++)
+            {
+                if (!InArena(path[i]))
+                    return false;
+            }
+
+            return true;
+        }
+
+        // 拉直会抄近路穿过没清掉的场外格子，拉直后有点出了场地就改用没拉直的 A* 路径
+        void SimplifyInArena(List<Vector2> path)
+        {
+            var original = new List<Vector2>(path);
+            _grid.SimplifyPath(path);
+            if (!PathInArena(path))
+            {
+                path.Clear();
+                path.AddRange(original);
+            }
+        }
+
+        bool TryRandomArenaPoint(out Vector2 p)
+        {
+            if (_arenaPts.Count == 0)
+            {
+                p = default;
+                return false;
+            }
+
+            p = _arenaPts[Random.Range(0, _arenaPts.Count)];
+            return true;
+        }
+
+        // 取离本队大炮最近的场内可走点；spreadM>0 时在「最近距离 + spreadM」范围内随机，出生点不叠在同一格
+        bool TryPickArenaHome(int team, float spreadM, out Vector2 p)
+        {
+            p = default;
+            if (_arenaPts.Count == 0)
+                return false;
+
+            Vector2 corner = team == 0 ? RedCannonXz : BlueCannonXz;
+            float nearest = float.MaxValue;
+            Vector2 nearestPt = default;
+            for (int i = 0; i < _arenaPts.Count; i++)
+            {
+                float d = Vector2.Distance(_arenaPts[i], corner);
+                if (d < nearest)
+                {
+                    nearest = d;
+                    nearestPt = _arenaPts[i];
+                }
+            }
+
+            if (spreadM <= 0f)
+            {
+                p = nearestPt;
+                return true;
+            }
+
+            float limit = nearest + spreadM;
+            int picked = 0;
+            for (int i = 0; i < _arenaPts.Count; i++)
+            {
+                if (Vector2.Distance(_arenaPts[i], corner) > limit)
+                    continue;
+                // 水塘抽样：范围内每个点被选中的概率相同
+                picked++;
+                if (Random.Range(0, picked) == 0)
+                    p = _arenaPts[i];
+            }
+
+            return picked > 0;
+        }
+
         Vector2 RandomRectPoint()
         {
             float hx = Mathf.Max(0.5f, _areaX * 0.5f - 0.5f);
@@ -658,7 +869,268 @@ namespace LetsPiu.Character.Uwb
             p.y = Mathf.Clamp(p.y, -hy, hy);
         }
 
-        static string BuildPosJson(Agent a, long cnt, long ms)
+        // 读已保存的对齐参数（偏移 / 旋转 / 缩放）。反推按默认轴向：场馆 X←PosX、场馆 Z←PosY
+        void LoadAlignment()
+        {
+            UwbConfigData cfg = UwbConfigFile.LoadOrDefault();
+            _map = new UwbCoordinateMapper
+            {
+                yawDegrees = cfg.yawDegrees,
+                offsetMeters = new Vector3(cfg.offsetX, cfg.offsetY, cfg.offsetZ),
+                scale = new Vector3(cfg.scaleX, cfg.scaleY, cfg.scaleZ),
+                flattenHeight = cfg.flattenHeight
+            };
+            float rad = _map.yawDegrees * Mathf.Deg2Rad;
+            _cos = Mathf.Cos(rad);
+            _sin = Mathf.Sin(rad);
+        }
+
+        static float SafeScale(float s)
+        {
+            return Mathf.Abs(s) < 1e-4f ? 1f : s;
+        }
+
+        // 场馆坐标 → 原始坐标：减偏移 → 反向旋转 → 除缩放（UwbCoordinateMapper.ToVenueMeters 的逆）
+        Vector3 RawFromVenue(float venueX, float venueZ, float height)
+        {
+            float x = venueX - _map.offsetMeters.x;
+            float z = venueZ - _map.offsetMeters.z;
+            float rx = x * _cos + z * _sin;
+            float rz = -x * _sin + z * _cos;
+            return new Vector3(rx / SafeScale(_map.scale.x), rz / SafeScale(_map.scale.z), height);
+        }
+
+        Vector3 RawVelFromVenue(float venueVelX, float venueVelZ)
+        {
+            float rx = venueVelX * _cos + venueVelZ * _sin;
+            float rz = -venueVelX * _sin + venueVelZ * _cos;
+            return new Vector3(rx / SafeScale(_map.scale.x), rz / SafeScale(_map.scale.z), 0f);
+        }
+
+        Track[] LoadTracks()
+        {
+            TextAsset asset = Resources.Load<TextAsset>(TrackResourceName);
+            if (asset == null)
+            {
+                Debug.LogWarning("[UwbMock] 找不到录制轨迹 Resources/" + TrackResourceName + "，退回随机走位");
+                return null;
+            }
+
+            var tagIds = new List<int>();
+            var times = new Dictionary<int, List<float>>();
+            var raws = new Dictionary<int, List<Vector3>>();
+            var vels = new Dictionary<int, List<Vector3>>();
+            CultureInfo inv = CultureInfo.InvariantCulture;
+            foreach (string line in asset.text.Split('\n'))
+            {
+                if (line.Length == 0 || line[0] == '#')
+                    continue;
+                string[] f = line.Split(' ');
+                if (f.Length < 8)
+                    continue;
+                int tag = int.Parse(f[0], inv);
+                if (!times.ContainsKey(tag))
+                {
+                    tagIds.Add(tag);
+                    times[tag] = new List<float>();
+                    raws[tag] = new List<Vector3>();
+                    vels[tag] = new List<Vector3>();
+                }
+
+                times[tag].Add(float.Parse(f[1], inv));
+                raws[tag].Add(new Vector3(float.Parse(f[2], inv), float.Parse(f[3], inv), float.Parse(f[4], inv)));
+                vels[tag].Add(new Vector3(float.Parse(f[5], inv), float.Parse(f[6], inv), float.Parse(f[7], inv)));
+            }
+
+            if (tagIds.Count == 0)
+                return null;
+
+            tagIds.Sort();
+            var tracks = new Track[tagIds.Count];
+            _trackLen = 0f;
+            int total = 0;
+            int inside = 0;
+            for (int i = 0; i < tracks.Length; i++)
+            {
+                int tag = tagIds[i];
+                var tr = new Track
+                {
+                    t = times[tag].ToArray(),
+                    raw = raws[tag].ToArray(),
+                    vel = vels[tag].ToArray()
+                };
+                tr.venue = new Vector2[tr.t.Length];
+                for (int k = 0; k < tr.t.Length; k++)
+                {
+                    Vector3 v = _map.ToVenueMeters(tr.raw[k].x, tr.raw[k].y, tr.raw[k].z);
+                    tr.venue[k] = new Vector2(v.x, v.z);
+                    total++;
+                    if (v.x >= ArenaMinX && v.x <= ArenaMaxX && v.z >= ArenaMinZ && v.z <= ArenaMaxZ)
+                        inside++;
+                }
+
+                _trackLen = Mathf.Max(_trackLen, tr.t[tr.t.Length - 1]);
+                tracks[i] = tr;
+            }
+
+            Debug.Log(
+                $"[UwbMock] 录制轨迹 tags={tracks.Length} samples={total} len={_trackLen:0.#}s " +
+                $"inArena={(total > 0 ? inside * 100f / total : 0f):0.#}%");
+            return tracks;
+        }
+
+        // 回放时间轴来回走（到头倒放）：首尾位置连续，不用把所有人瞬移回起点
+        float TrackTimeAt(Agent a, float extraSec)
+        {
+            float p = Mathf.Repeat(_clock + a.trackOffsetSec + extraSec, 2f * _trackLen);
+            return p < _trackLen ? p : 2f * _trackLen - p;
+        }
+
+        static int UpperBound(float[] arr, float v)
+        {
+            int lo = 0;
+            int hi = arr.Length;
+            while (lo < hi)
+            {
+                int mid = (lo + hi) >> 1;
+                if (arr[mid] <= v)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+
+            return lo;
+        }
+
+        static int LowerBound(float[] arr, float v)
+        {
+            int lo = 0;
+            int hi = arr.Length;
+            while (lo < hi)
+            {
+                int mid = (lo + hi) >> 1;
+                if (arr[mid] < v)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+
+            return lo;
+        }
+
+        static Vector2 TrackVenueAt(Track tr, float t)
+        {
+            int k = Mathf.Clamp(UpperBound(tr.t, t) - 1, 0, tr.t.Length - 1);
+            return tr.venue[k];
+        }
+
+        Vector2 NearestArenaPoint(Vector2 p)
+        {
+            Vector2 best = p;
+            float bestD = float.MaxValue;
+            for (int i = 0; i < _arenaPts.Count; i++)
+            {
+                float d = (_arenaPts[i] - p).sqrMagnitude;
+                if (d < bestD)
+                {
+                    bestD = d;
+                    best = _arenaPts[i];
+                }
+            }
+
+            return best;
+        }
+
+        // 回家 / 追赶中走合成路径（输出 = 真值，不叠故障）；追上录制轨迹后逐点发录制的原始数据
+        void StepRecorded(ref Agent a, int agentIdx, float dt)
+        {
+            if (a.returningHome)
+            {
+                StepAlongPath(ref a, dt);
+                a.pos.z = 1.2f;
+                a.emit = a.pos;
+                return;
+            }
+
+            Track tr = _tracks[a.trackIdx];
+            float t = TrackTimeAt(a, 0f);
+            if (a.rejoin)
+            {
+                Vector2 here = new Vector2(a.pos.x, a.pos.y);
+                Vector2 trackNow = TrackVenueAt(tr, t);
+                // 录制点本身可能落在墙里 / 场外（走不过去），走到离它最近的场内可走点也算追上
+                if (Vector2.Distance(here, trackNow) < RejoinCloseM ||
+                    Vector2.Distance(here, NearestArenaPoint(trackNow)) < 0.5f)
+                {
+                    a.rejoin = false;
+                    a.trackPrevT = t;
+                    a.path.Clear();
+                    a.pathIndex = 0;
+                }
+                else
+                {
+                    StepAlongPath(ref a, dt);
+                    a.pos.z = 1.2f;
+                    a.emit = a.pos;
+                    return;
+                }
+            }
+
+            float prev = a.trackPrevT;
+            a.trackPrevT = t;
+            long ms = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            if (t > prev)
+            {
+                for (int k = UpperBound(tr.t, prev); k < tr.t.Length && tr.t[k] <= t; k++)
+                    EmitTrackSample(ref a, tr, k, false, ms);
+            }
+            else if (t < prev)
+            {
+                for (int k = LowerBound(tr.t, prev) - 1; k >= 0 && tr.t[k] >= t; k--)
+                    EmitTrackSample(ref a, tr, k, true, ms);
+            }
+        }
+
+        void EmitTrackSample(ref Agent a, Track tr, int k, bool reverse, long ms)
+        {
+            Vector3 v = reverse ? -tr.vel[k] : tr.vel[k];
+            _cnt++;
+            RawMessageReceived?.Invoke(BuildRawJson(a.uid, a.deviceName, tr.raw[k], v, _cnt, ms));
+            Vector3 venueVel = _map.ToVenueVelocity(v.x, v.y, v.z);
+            a.pos = new Vector3(tr.venue[k].x, tr.venue[k].y, 1.2f);
+            a.vel = new Vector3(venueVel.x, venueVel.z, 0f);
+            a.emit = a.pos;
+        }
+
+        // 目标取「按追赶速度走到时，录制轨迹那一刻所在的位置」，追上的概率更高
+        void PlanRejoin(ref Agent a)
+        {
+            a.path.Clear();
+            a.pathIndex = 0;
+            Track tr = _tracks[a.trackIdx];
+            Vector2 here = new Vector2(a.pos.x, a.pos.y);
+            Vector2 now = TrackVenueAt(tr, TrackTimeAt(a, 0f));
+            float lead = Vector2.Distance(here, now) / RejoinSpeedMps;
+            Vector2 goal = NearestArenaPoint(TrackVenueAt(tr, TrackTimeAt(a, lead)));
+            if (_grid.TryFindPath(here, goal, a.path, a.salt | 1) && a.path.Count >= 2)
+            {
+                SimplifyInArena(a.path);
+                return;
+            }
+
+            a.path.Clear();
+            a.path.Add(here);
+            a.path.Add(goal);
+        }
+
+        string BuildPosJson(Agent a, long cnt, long ms)
+        {
+            Vector3 rawPos = RawFromVenue(a.emit.x, a.emit.y, a.emit.z);
+            Vector3 rawVel = RawVelFromVenue(a.vel.x, a.vel.y);
+            return BuildRawJson(a.uid, a.deviceName, rawPos, rawVel, cnt, ms);
+        }
+
+        static string BuildRawJson(string uid, string deviceName, Vector3 rawPos, Vector3 rawVel, long cnt, long ms)
         {
             var sb = new StringBuilder(256);
             sb.Append("{\"data\":{");
@@ -666,18 +1138,18 @@ namespace LetsPiu.Character.Uwb
             sb.Append("\"mapId\":1,");
             sb.Append("\"noiseRadius\":0,");
             sb.Append("\"pos\":[")
-                .Append(F(a.emit.x)).Append(',')
-                .Append(F(a.emit.y)).Append(',')
-                .Append(F(a.emit.z)).Append("],");
+                .Append(F(rawPos.x)).Append(',')
+                .Append(F(rawPos.y)).Append(',')
+                .Append(F(rawPos.z)).Append("],");
             sb.Append("\"vel\":[")
-                .Append(F(a.vel.x)).Append(',')
-                .Append(F(a.vel.y)).Append(',')
-                .Append(F(a.vel.z)).Append("],");
+                .Append(F(rawVel.x)).Append(',')
+                .Append(F(rawVel.y)).Append(',')
+                .Append(F(rawVel.z)).Append("],");
             sb.Append("\"time\":").Append(ms).Append(',');
-            sb.Append("\"z\":").Append(F(a.emit.z));
-            sb.Append("},\"deviceName\":\"").Append(a.deviceName).Append("\",");
+            sb.Append("\"z\":").Append(F(rawPos.z));
+            sb.Append("},\"deviceName\":\"").Append(deviceName).Append("\",");
             sb.Append("\"name\":\"Pos\",");
-            sb.Append("\"uid\":\"").Append(a.uid).Append("\"}");
+            sb.Append("\"uid\":\"").Append(uid).Append("\"}");
             return sb.ToString();
         }
 
