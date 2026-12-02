@@ -20,7 +20,6 @@ namespace LetsPiu
         {
             public AssetNode node;
             public List<uint> held;
-            public bool awoken;
             public bool released;
         }
 
@@ -176,9 +175,7 @@ namespace LetsPiu
                 if (i >= records.Count)
                     continue;
 
-                Record record = records[i];
-                if (!record.awoken)
-                    ReleaseRecord(record);
+                ReleaseRecord(records[i]);
             }
         }
 
@@ -209,7 +206,7 @@ namespace LetsPiu
             hideFlags = HideFlags.NotEditable;
             awoken = true;
             if (record != null)
-                record.awoken = true;
+                records.Remove(record);
         }
 
         private void OnDestroy()
@@ -266,8 +263,9 @@ namespace LetsPiu
             if (record != null || held == null || held.Count == 0)
                 return;
 
-            record = new Record { node = this, held = held, awoken = awoken };
-            records.Add(record);
+            record = new Record { node = this, held = held };
+            if (!awoken)
+                records.Add(record);
         }
 
         private void ReleaseOwned()
