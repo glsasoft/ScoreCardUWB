@@ -265,7 +265,7 @@ if need:
 | 地图设备（多为基站） | GET | `/map_devices/{mapId}?buildingId={id}` |
 | 实时位置 WS | WS | `ws://<主机>:8080/api/v1/ws`（需带浏览器式 `Origin`/`Referer`，否则可能只有 Ping） |
 
-Unity 侧对接见同目录 `对接说明.md`。
+Unity 侧对接见同目录 `对接说明.md`。比分牌设置面板「系统设置」页的「一键批量设置所有标签」即按上文目标参数调用第 3 节两个批量接口（`UwbIpsTagParams.cs`），标签列表用 `GET /devices?deviceType=5&page=N&pageSize=100` 翻页取全。
 
 ---
 

@@ -44,6 +44,22 @@ namespace LetsPiu.Character.Uwb
         public float scaleY = 1f;
         public float scaleZ = 1f;
         public bool flattenHeight = true;
+        /// <summary>真机/仿真总表现延迟（秒）= 纠偏提前看 + 播放缓冲。</summary>
+        public float presentationDelaySec = 2.5f;
+        /// <summary>纠偏提前看（秒），不超过总延迟 - 0.5。</summary>
+        public float correctionLookaheadSec = 2f;
+        /// <summary>地面纠偏网格显示（调试），默认关。</summary>
+        public bool drawCorrectionGrid = false;
+        /// <summary>场景中黄色原始定位点柱，默认开。</summary>
+        public bool showRawPositionMarker = true;
+        /// <summary>记录 jsonl（真机按日 raw + 会话日志）。打包默认关，Editor 默认开。</summary>
+        public bool recordJsonl = DefaultRecordJsonl;
+
+#if UNITY_EDITOR
+        public const bool DefaultRecordJsonl = true;
+#else
+        public const bool DefaultRecordJsonl = false;
+#endif
     }
 
     public static class UwbConfigFile

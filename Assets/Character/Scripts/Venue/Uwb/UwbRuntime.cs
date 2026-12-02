@@ -5,7 +5,7 @@ namespace LetsPiu.Character.Uwb
 {
     /// <summary>
     /// UWB 定位入口。启动默认 LiveWs（IPS Tool WebSocket）；连不上不回落 Mock。
-    /// Mock/Replay 仅会话内手动「应用」，不作为开机默认写盘。
+    /// Mock 仅会话内手动「应用」，不作为开机默认写盘。仿真回放不落盘。
     /// </summary>
     [DisallowMultipleComponent]
     [DefaultExecutionOrder(50)]
@@ -14,7 +14,7 @@ namespace LetsPiu.Character.Uwb
         [Header("总开关")]
         [SerializeField] bool enableUwb = true;
 
-        [Header("数据源（开机强制 LiveWs；Mock/Replay 仅会话内手动应用）")]
+        [Header("数据源（开机强制 LiveWs；Mock 仅会话内手动应用）")]
         [SerializeField] UwbSourceMode sourceMode = UwbSourceMode.LiveWs;
 
         [Header("WebSocket（LiveWs / IPS Tool）")]
@@ -43,7 +43,7 @@ namespace LetsPiu.Character.Uwb
         /// <summary>固定人数偏好（循环模式换档时不改，便于切回固定）。</summary>
         int _mockFixedTagCount = 20;
 
-        [Header("Replay")]
+        [Header("仿真回放（设置面板「仿真」页使用）")]
         [SerializeField] string replayFilePath = "";
         [SerializeField] bool replayLoop = true;
         [SerializeField] float replaySpeed = 1f;
@@ -68,18 +68,21 @@ namespace LetsPiu.Character.Uwb
         [Tooltip("留空则用 RecordDirectory/sessions")]
         [SerializeField] string sessionTraceDirectory = "";
 
+        bool _recordJsonl = UwbConfigData.DefaultRecordJsonl;
+
         [Header("渲染前纠偏（统一表现延迟，默认 2s）")]
         [SerializeField] bool enableCorrection = true;
-        [SerializeField] int correctionLagFrames = 0;
         [SerializeField] float correctionGridCell = 0.25f;
-        [Tooltip("所有玩家统一的表现延迟（秒），略长有助于抹平墙边纠偏步长")]
-        [SerializeField] float livePresentationDelaySec = 2f;
+        [Tooltip("所有玩家统一的总表现延迟（秒）= 纠偏提前看 + 播放缓冲。以本地 uwb_config.json 为准")]
+        [SerializeField] float livePresentationDelaySec = 2.5f;
+        [Tooltip("纠偏提前看（秒）：纠偏处理每个点时能看到之后这么久的 raw，绕障碍时一次规划到前方出口")]
+        [SerializeField] float correctionLookaheadSec = 2f;
         [SerializeField] bool correctionDebugDraw = true;
-        [Tooltip("地面显示纠偏用可走网格：红=不可走，绿=最大连通区，其他颜色=孤立连通区（设置面板「仿真」页可开关）")]
+        [Tooltip("地面显示纠偏用可走网格：红=不可走，绿=最大连通区，其他颜色=孤立连通区（设置面板「系统设置」页可开关）")]
         [SerializeField] bool drawCorrectionGrid = false;
         [Tooltip("纠偏网格里无碰撞障碍箱（s_slg_obstruct*）四周外扩（米）。过大会把箱子间过道堵死")]
-        [SerializeField] float correctionObstructPadM = 0.15f;
-        [Tooltip("场景中显示纠偏前的真实定位点（黄色柱），实时跟随未穿墙调整的位置")]
+        [SerializeField] float correctionObstructPadM = 0.05f;
+        [Tooltip("场景中显示纠偏前的真实定位点（黄色柱），实时跟随未穿墙调整的位置（设置面板「系统设置」页可开关）")]
         [SerializeField] bool showRawPositionMarker = true;
 
         [Header("与旧 MockFeed 共存")]
@@ -94,7 +97,9 @@ namespace LetsPiu.Character.Uwb
         UwbVenueBridge _bridge;
         UwbRecorder _recorder;
         UwbSessionTrace _sessionTrace;
-        const float CorrectionAgentRadiusM = 0.15f;
+        public const float CorrectionAgentRadiusM = 0.05f;
+        public const float MinPresentationDelaySec = 0.5f;
+        public const float MaxPresentationDelaySec = 6f;
         UwbPositionCorrector _corrector;
         UwbVenueWalkGrid _physGrid;
         GameObject _gridViewGo;
@@ -117,6 +122,29 @@ namespace LetsPiu.Character.Uwb
             string.IsNullOrEmpty(sessionTraceDirectory)
                 ? Path.Combine(RecordDirectory, "sessions")
                 : sessionTraceDirectory;
+        public float PresentationDelaySec =>
+            Mathf.Clamp(livePresentationDelaySec, MinPresentationDelaySec, MaxPresentationDelaySec);
+        public float CorrectionLookaheadSec =>
+            Mathf.Clamp(correctionLookaheadSec, 0f, PresentationDelaySec - MinPresentationDelaySec);
+
+        /// <summary>热更新总延迟与纠偏提前看，不重连、不清场。</summary>
+        public void SetPresentationDelay(float totalSec, float lookaheadSec)
+        {
+            livePresentationDelaySec = totalSec;
+            correctionLookaheadSec = lookaheadSec;
+            if (_corrector != null)
+            {
+                _corrector.LookaheadSec = CorrectionLookaheadSec;
+                _corrector.PresentationDelaySec = PresentationDelaySec;
+            }
+            if (sync != null)
+            {
+                sync.interpolationDelay = PresentationDelaySec;
+                _baseInterpolationDelay = PresentationDelaySec;
+            }
+            Debug.Log($"[UwbRuntime] delay total={PresentationDelaySec:0.##}s lookahead={CorrectionLookaheadSec:0.##}s");
+        }
+
         public bool IsMqttConnected => _mqtt != null && _mqtt.IsRunning;
         public bool IsWsConnected => _ws != null && _ws.IsRunning;
 
@@ -129,9 +157,14 @@ namespace LetsPiu.Character.Uwb
 
             // 本地 uwb_config.json 优先；没有则用代码预制默认（含现场偏移）
             // 只加载连接/偏移等参数；运行模式不跟盘
-            ApplyConfig(UwbConfigFile.LoadOrDefault(), restart: false, applySourceMode: false);
+            UwbConfigData disk = UwbConfigFile.LoadOrDefault();
+            ApplyConfig(disk, restart: false, applySourceMode: false);
+            // 调试开关只在启动时从盘读取；面板「应用」不带这两项，不走 ApplyConfig 覆盖
+            drawCorrectionGrid = disk.drawCorrectionGrid;
+            showRawPositionMarker = disk.showRawPositionMarker;
+            _recordJsonl = disk.recordJsonl;
 
-            // 启动固定连 IPS Tool WebSocket；Mock/Replay 仅设置里手动「应用」
+            // 启动固定连 IPS Tool WebSocket；Mock 仅设置里手动「应用」
             sourceMode = UwbSourceMode.LiveWs;
 
             if (ensureSettingsPanel)
@@ -204,14 +237,14 @@ namespace LetsPiu.Character.Uwb
             if (_corrector != null && _corrector.Outputs > 0)
             {
                 Debug.Log(
-                    $"[UwbCorrect] out={_corrector.Outputs} viterbi={_corrector.ViterbiRuns} moved>0.3m={_corrector.Moved} " +
+                    $"[UwbCorrect] out={_corrector.Outputs} moved>0.3m={_corrector.Moved} " +
                     $"avgShift={(_corrector.SumDisplacement / _corrector.Outputs):0.###}m " +
                     $"maxShift={_corrector.MaxDisplacement:0.##}m reacq={_corrector.Reacquires} " +
                     $"segBlock={_corrector.SegmentBlocked} detour={_corrector.PathDetours} " +
                     $"stopWall={_corrector.SideFlipBlocked} spikeHold={_corrector.SpikeHeld} " +
                     $"spikeOk={_corrector.SpikeAccepted} compJump={_corrector.CompJumps} " +
-                    $"thin={_corrector.ThinCrossings} longWait={_corrector.LongDetourHolds} " +
-                    $"lag={_corrector.LagSeconds:0.##}s");
+                    $"jumpRamp={_corrector.JumpRamps} plans={_corrector.Plans} planCapped={_corrector.PlanSpeedCapped} " +
+                    $"lookahead={_corrector.LookaheadSec:0.##}s");
                 _corrector.ResetStats();
             }
         }
@@ -223,7 +256,7 @@ namespace LetsPiu.Character.Uwb
             return new UwbConfigData
             {
                 enableUwb = enableUwb,
-                // 导出会话态仅供面板显示；写盘时再剥离 Mock/Replay
+                // 导出会话态仅供面板显示；写盘时再剥离 Mock 与仿真回放
                 sourceMode = sourceMode.ToString(),
                 wsUrl = wsUrl,
                 mqttBrokerUrl = mqttBrokerUrl,
@@ -249,12 +282,17 @@ namespace LetsPiu.Character.Uwb
                 scaleX = scale.x,
                 scaleY = scale.y,
                 scaleZ = scale.z,
-                flattenHeight = mapper == null || mapper.flattenHeight
+                flattenHeight = mapper == null || mapper.flattenHeight,
+                presentationDelaySec = PresentationDelaySec,
+                correctionLookaheadSec = CorrectionLookaheadSec,
+                drawCorrectionGrid = drawCorrectionGrid,
+                showRawPositionMarker = showRawPositionMarker,
+                recordJsonl = _recordJsonl
             };
         }
 
         /// <summary>
-        /// 写盘用配置：Mock/Replay 不落盘为开机模式，固定写成 LiveWs。
+        /// 写盘用配置：Mock 与仿真回放不落盘为开机模式，固定写成 LiveWs。
         /// </summary>
         public UwbConfigData ExportConfigForDisk()
         {
@@ -308,6 +346,8 @@ namespace LetsPiu.Character.Uwb
             replaySpeed = data.replaySpeed > 0f ? data.replaySpeed : 1f;
             replayRangeStart = data.replayRangeStart;
             replayRangeEnd = data.replayRangeEnd;
+            if (data.presentationDelaySec > 0f)
+                SetPresentationDelay(data.presentationDelaySec, Mathf.Max(0f, data.correctionLookaheadSec));
 
             ApplyMapperFields(data, translatePlayers: !restart);
 
@@ -608,29 +648,14 @@ namespace LetsPiu.Character.Uwb
                 return;
             }
 
-            // Mock 用 PushAll（名单外玩家立刻移除）；Replay 与真机同走逐包铺点，仿真才能复现真机回放
-            bool rosterMode = usePushAll || sourceMode == UwbSourceMode.Mock;
-            _bridge = new UwbVenueBridge(sync, mapper, tagRegistry, rosterMode, pushAllInterval);
+            // 真机 / 仿真 / Mock 同走逐包铺点与同一套延迟、提前看
+            _bridge = new UwbVenueBridge(sync, mapper, tagRegistry, usePushAll, pushAllInterval);
             SetupCorrection();
             SetupRawMarkers();
             SetupSessionTrace();
 
-            // 真机 / 仿真回放：统一表现延迟；Mock 仍短超时
-            if (sync != null)
-            {
-                bool livePos = sourceMode == UwbSourceMode.LiveWs ||
-                               sourceMode == UwbSourceMode.LiveMqtt ||
-                               sourceMode == UwbSourceMode.LiveUdp;
-                bool replayPos = sourceMode == UwbSourceMode.Replay;
-                if (livePos || replayPos)
-                {
-                    float delay = Mathf.Clamp(livePresentationDelaySec, 0.5f, 3f);
-                    sync.interpolationDelay = delay;
-                    _baseInterpolationDelay = delay;
-                    if (sync.removeAfterSeconds < 15f)
-                        sync.removeAfterSeconds = 30f;
-                }
-            }
+            if (sync != null && sync.removeAfterSeconds < 15f)
+                sync.removeAfterSeconds = 30f;
 
             if (sourceMode == UwbSourceMode.LiveWs)
             {
@@ -663,16 +688,12 @@ namespace LetsPiu.Character.Uwb
                 else if (sourceMode == UwbSourceMode.LiveMqtt)
                     ShowServerAlert("请设置服务器", "无法创建 MQTT 连接，请检查服务器配置。");
                 else if (sourceMode == UwbSourceMode.Replay)
-                    Debug.LogWarning("[UwbRuntime] Replay 无文件，不回放");
+                    Debug.LogWarning("[UwbRuntime] 仿真回放无文件，不回放");
                 return;
             }
 
-            if (live)
-            {
-                Directory.CreateDirectory(RecordDirectory);
-                _recorder = new UwbRecorder(RecordDirectory, recordMaxQueue);
-                _bridge.SetRecorder(_recorder);
-            }
+            if (live && _recordJsonl)
+                StartRecorder();
 
             _mqtt = _transport as UwbMqttTransport;
             if (_mqtt != null)
@@ -706,7 +727,7 @@ namespace LetsPiu.Character.Uwb
             ScoreCardBattleMockToggle.Apply(sourceMode == UwbSourceMode.Mock);
 
             Debug.Log(
-                $"[UwbRuntime] started mode={sourceMode} record={(live ? _recorder?.FilePath : "off")} " +
+                $"[UwbRuntime] started mode={sourceMode} record={(_recorder != null ? _recorder.FilePath : "off")} " +
                 $"sessionTrace={(_sessionTrace != null ? _sessionTrace.FilePath : "off")}");
         }
 
@@ -772,9 +793,7 @@ namespace LetsPiu.Character.Uwb
                 tagRegistry.Rebuild();
             }
 
-            // Replay 与真机同走逐包铺点，仿真才能复现真机回放；Mock 用 PushAll
-            bool rosterMode = usePushAll || sourceMode == UwbSourceMode.Mock;
-            _bridge = new UwbVenueBridge(sync, mapper, tagRegistry, rosterMode, pushAllInterval);
+            _bridge = new UwbVenueBridge(sync, mapper, tagRegistry, usePushAll, pushAllInterval);
             SetupCorrection();
             SetupRawMarkers();
             SetupSessionTrace();
@@ -811,6 +830,19 @@ namespace LetsPiu.Character.Uwb
             {
                 drawCorrectionGrid = value;
                 RefreshCorrectionGridView();
+            }
+        }
+
+        public bool RawMarkerVisible
+        {
+            get => showRawPositionMarker;
+            set
+            {
+                showRawPositionMarker = value;
+                if (value)
+                    SetupRawMarkers();
+                else
+                    _bridge?.SetRawMarkers(null);
             }
         }
 
@@ -853,12 +885,8 @@ namespace LetsPiu.Character.Uwb
         void SetupCorrection()
         {
             _corrector = null;
-            float delay = Mathf.Clamp(livePresentationDelaySec, 0.5f, 3f);
-            bool livePos = sourceMode == UwbSourceMode.LiveWs ||
-                           sourceMode == UwbSourceMode.LiveMqtt ||
-                           sourceMode == UwbSourceMode.LiveUdp;
-            bool replayPos = sourceMode == UwbSourceMode.Replay;
-            if (sync != null && (livePos || replayPos))
+            float delay = PresentationDelaySec;
+            if (sync != null)
             {
                 sync.interpolationDelay = delay;
                 _baseInterpolationDelay = delay;
@@ -880,10 +908,13 @@ namespace LetsPiu.Character.Uwb
                 return;
             }
 
-            _corrector = new UwbPositionCorrector(grid, correctionLagFrames, delay);
+            _corrector = new UwbPositionCorrector(grid, CorrectionLookaheadSec)
+            {
+                PresentationDelaySec = delay
+            };
             _bridge.SetCorrector(_corrector, correctionDebugDraw ? space : null);
             RefreshCorrectionGridView();
-            Debug.Log($"[UwbRuntime] correction=on delay={delay:0.##}s cell={grid.CellSize}");
+            Debug.Log($"[UwbRuntime] correction=on delay={delay:0.##}s lookahead={CorrectionLookaheadSec:0.##}s cell={grid.CellSize}");
         }
 
         void SetupRawMarkers()
@@ -902,11 +933,45 @@ namespace LetsPiu.Character.Uwb
             _bridge.SetRawMarkers(new UwbRawPositionMarkers(space));
         }
 
+        void StartRecorder()
+        {
+            Directory.CreateDirectory(RecordDirectory);
+            _recorder = new UwbRecorder(RecordDirectory, recordMaxQueue);
+            _bridge.SetRecorder(_recorder);
+        }
+
+        /// <summary>jsonl 记录开关（真机按日 raw + 会话日志，含仿真），运行中切换立即生效。</summary>
+        public bool RecordJsonl
+        {
+            get => _recordJsonl;
+            set
+            {
+                if (_recordJsonl == value)
+                    return;
+                _recordJsonl = value;
+                if (_bridge == null)
+                    return;
+
+                SetupSessionTrace();
+                _bridge.SetRecorder(null);
+                _recorder?.Dispose();
+                _recorder = null;
+                bool live = sourceMode == UwbSourceMode.LiveWs ||
+                            sourceMode == UwbSourceMode.LiveMqtt ||
+                            sourceMode == UwbSourceMode.LiveUdp;
+                if (value && live && _transport != null)
+                    StartRecorder();
+            }
+        }
+
         void SetupSessionTrace()
         {
+            _bridge?.SetSessionTrace(null);
             _sessionTrace?.Dispose();
             _sessionTrace = null;
             if (!enableSessionTrace || _bridge == null)
+                return;
+            if (!_recordJsonl)
                 return;
 
             _sessionTrace = new UwbSessionTrace(

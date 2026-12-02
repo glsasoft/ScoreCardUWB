@@ -12,6 +12,7 @@ namespace LetsPiu.Character.Uwb
     {
         const float DefaultCell = 0.5f;
         const float SampleHeightMeters = 0.25f;
+        const float SampleHalfHeightMeters = 0.1f;
         // 略减小半径，避免窄门被采成断连，便于跨区漫游
         const float AgentRadiusMeters = 0.22f;
         const float ObstructClearanceMeters = 0.12f;
@@ -123,6 +124,36 @@ namespace LetsPiu.Character.Uwb
             BuildNearWallLists();
         }
 
+        /// <summary>导出为文本（首行 originX originZ cell cols rows，次行每格 0/1），供离线评测复用同一张网格。</summary>
+        public string ToText()
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var sb = new System.Text.StringBuilder(_walkable.Length + 64);
+            sb.Append(_originX.ToString("R", inv)).Append(' ')
+                .Append(_originZ.ToString("R", inv)).Append(' ')
+                .Append(_cell.ToString("R", inv)).Append(' ')
+                .Append(_cols).Append(' ').Append(_rows).Append('\n');
+            for (int i = 0; i < _walkable.Length; i++)
+                sb.Append(_walkable[i] ? '1' : '0');
+            sb.Append('\n');
+            return sb.ToString();
+        }
+
+        public static UwbVenueWalkGrid FromText(string text)
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            string[] lines = text.Split('\n');
+            string[] h = lines[0].Trim().Split(' ');
+            int cols = int.Parse(h[3], inv);
+            int rows = int.Parse(h[4], inv);
+            string cells = lines[1].Trim();
+            var walkable = new bool[cols * rows];
+            for (int i = 0; i < walkable.Length; i++)
+                walkable[i] = cells[i] == '1';
+            return new UwbVenueWalkGrid(
+                float.Parse(h[0], inv), float.Parse(h[1], inv), float.Parse(h[2], inv), cols, rows, walkable);
+        }
+
         /// <summary>
         /// 按 WallBox/障碍箱包围盒自动覆盖整张地图（允许不对称），避免中心对称裁切漏掉半边场地。
         /// </summary>
@@ -192,7 +223,13 @@ namespace LetsPiu.Character.Uwb
             int rows = Mathf.Max(2, Mathf.CeilToInt(sizeZ / cell));
             var walkable = new bool[cols * rows];
             int layerMask = 1 << mapLayer;
-            float radiusWorld = agentRadius * Mathf.Max(0.0001f, space.unityUnitsPerMeter);
+            float scale = Mathf.Max(0.0001f, space.unityUnitsPerMeter);
+            // 整格方盒（外扩人体半径）碰到任何碰撞体就算不可走：薄墙落在两个格心之间也不会漏
+            float half = (cell * 0.5f + Mathf.Max(0f, agentRadius)) * scale;
+            var halfExtents = new Vector3(half, SampleHalfHeightMeters * scale, half);
+            Vector3 origin0 = space.ToWorld(Vector3.zero);
+            Quaternion rot = Quaternion.LookRotation(
+                space.ToWorld(Vector3.forward) - origin0, space.ToWorld(Vector3.up) - origin0);
 
             for (int z = 0; z < rows; z++)
             {
@@ -201,7 +238,7 @@ namespace LetsPiu.Character.Uwb
                     float vx = originX + (x + 0.5f) * cell;
                     float vz = originZ + (z + 0.5f) * cell;
                     Vector3 world = space.ToWorld(new Vector3(vx, SampleHeightMeters, vz));
-                    bool blocked = IsBlocked(world, radiusWorld, layerMask);
+                    bool blocked = IsBlocked(world, halfExtents, rot, layerMask);
                     walkable[Index(x, z, cols)] = !blocked;
                 }
             }
@@ -572,13 +609,13 @@ namespace LetsPiu.Character.Uwb
         /// </summary>
         bool SegmentClear(Vector2 a, Vector2 b)
         {
+            if (!SegmentWalkable(a, b))
+                return false;
             float len = Vector2.Distance(a, b);
             int n = Mathf.Max(1, Mathf.CeilToInt(len / (_cell * 0.5f)));
             for (int i = 1; i <= n; i++)
             {
                 Vector2 p = Vector2.Lerp(a, b, i / (float)n);
-                if (!IsWalkableVenue(p.x, p.y))
-                    return false;
                 if (Vector2.Distance(p, a) > _cell && Vector2.Distance(p, b) > _cell &&
                     IsNearWall(p.x, p.y))
                     return false;
@@ -588,20 +625,63 @@ namespace LetsPiu.Character.Uwb
         }
 
         /// <summary>
-        /// 线段 a→b 是否全程落在可走格内（半格步长采样），用来判断是否穿墙/穿角。
+        /// 线段 a→b 经过的每一格都可走（逐格遍历，不漏擦角的格），用来判断是否穿墙/穿角。
+        /// 恰好穿过格角时两侧格不查：可走格整格离墙至少人体半径，格角也安全。
         /// </summary>
         public bool SegmentWalkable(Vector2 a, Vector2 b)
         {
-            float len = Vector2.Distance(a, b);
-            int n = Mathf.Max(1, Mathf.CeilToInt(len / (_cell * 0.5f)));
-            for (int i = 1; i <= n; i++)
+            float fx0 = (a.x - _originX) / _cell;
+            float fz0 = (a.y - _originZ) / _cell;
+            float fx1 = (b.x - _originX) / _cell;
+            float fz1 = (b.y - _originZ) / _cell;
+            int x = Mathf.FloorToInt(fx0);
+            int z = Mathf.FloorToInt(fz0);
+            int x1 = Mathf.FloorToInt(fx1);
+            int z1 = Mathf.FloorToInt(fz1);
+            if (!IsWalkableCell(x, z))
+                return false;
+
+            float dx = fx1 - fx0;
+            float dz = fz1 - fz0;
+            int sx = dx > 0f ? 1 : -1;
+            int sz = dz > 0f ? 1 : -1;
+            float tdx = Mathf.Abs(dx) > 1e-9f ? 1f / Mathf.Abs(dx) : float.PositiveInfinity;
+            float tdz = Mathf.Abs(dz) > 1e-9f ? 1f / Mathf.Abs(dz) : float.PositiveInfinity;
+            float tmx = float.IsInfinity(tdx) ? float.PositiveInfinity : (dx > 0f ? x + 1 - fx0 : fx0 - x) * tdx;
+            float tmz = float.IsInfinity(tdz) ? float.PositiveInfinity : (dz > 0f ? z + 1 - fz0 : fz0 - z) * tdz;
+
+            int steps = Mathf.Abs(x1 - x) + Mathf.Abs(z1 - z);
+            for (int i = 0; i < steps; i++)
             {
-                Vector2 p = Vector2.Lerp(a, b, i / (float)n);
-                if (!IsWalkableVenue(p.x, p.y))
+                if (tmx < tmz)
+                {
+                    x += sx;
+                    tmx += tdx;
+                }
+                else if (tmz < tmx)
+                {
+                    z += sz;
+                    tmz += tdz;
+                }
+                else
+                {
+                    x += sx;
+                    z += sz;
+                    tmx += tdx;
+                    tmz += tdz;
+                    i++;
+                }
+
+                if (!IsWalkableCell(x, z))
                     return false;
             }
 
             return true;
+        }
+
+        bool IsWalkableCell(int cx, int cz)
+        {
+            return cx >= 0 && cz >= 0 && cx < _cols && cz < _rows && _walkable[Index(cx, cz, _cols)];
         }
 
         /// <summary>
@@ -609,13 +689,13 @@ namespace LetsPiu.Character.Uwb
         /// </summary>
         public bool SegmentWalkableStrict(Vector2 a, Vector2 b)
         {
+            if (!SegmentWalkable(a, b))
+                return false;
             float len = Vector2.Distance(a, b);
             int n = Mathf.Max(1, Mathf.CeilToInt(len / (_cell * 0.25f)));
             for (int i = 1; i <= n; i++)
             {
                 Vector2 p = Vector2.Lerp(a, b, i / (float)n);
-                if (!IsWalkableVenue(p.x, p.y))
-                    return false;
                 if (len > _cell &&
                     Vector2.Distance(p, a) > _cell * 0.5f &&
                     Vector2.Distance(p, b) > _cell * 0.5f &&
@@ -1517,9 +1597,9 @@ namespace LetsPiu.Character.Uwb
             return z * cols + x;
         }
 
-        static bool IsBlocked(Vector3 world, float radiusWorld, int layerMask)
+        static bool IsBlocked(Vector3 world, Vector3 halfExtents, Quaternion rot, int layerMask)
         {
-            Collider[] hits = Physics.OverlapSphere(world, radiusWorld, layerMask, QueryTriggerInteraction.Ignore);
+            Collider[] hits = Physics.OverlapBox(world, halfExtents, rot, layerMask, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < hits.Length; i++)
             {
                 Collider c = hits[i];

@@ -1,26 +1,51 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
 namespace LetsPiu.Character.Uwb
 {
     /// <summary>
-    /// 几何纠偏，按 raw 时间（秒）推进：
+    /// 几何纠偏，按 raw 时间（秒）推进，带「提前看」：
+    /// - 点先入队，过 LookaheadSec 才处理；处理时能看到之后 LookaheadSec 内的 raw
     /// - 飞点门限：速度超过 SpikeSpeed 的跳点先挂起，持续一段时间才接受
     /// - 抗抖：站立 StillRadius 内钉住；走动时沿前进方向快跟、横向慢跟
     /// - raw 可走 → 直跟；进墙 → 投影到当前连通区最近可走点
-    /// - 直线穿墙 → 沿最短路推进，速度 = max(raw 速度×绕路比, 落后量/CatchUpSec)，上限 MaxCatchSpeed
+    /// - 直线穿墙 → 以前方窗口里 raw 最远处为终点规划一次最短路，按「路长 ÷ 剩余时间」匀速走完，
+    ///   不随每包 raw 重规划；上限 MaxPlanSpeed
     /// - raw 长时间落在别的连通区（无路可走）→ 直接跳过去
     /// </summary>
     public sealed class UwbPositionCorrector
     {
+        public struct Output
+        {
+            public int playerId;
+            public double time;
+            public Vector3 raw;
+            public Vector3 pos;
+            public object payload;
+            public string mode;
+            // 本点与上一输出点之间的折线拐点，位于 DrainWaypoints[waypointStart, waypointStart + waypointCount)
+            public int waypointStart;
+            public int waypointCount;
+        }
+
+        struct Entry
+        {
+            public double time;
+            public Vector3 pos;
+            public object payload;
+        }
+
         const float LogSnapJumpM = 0.5f;
         const float PathSampleStepM = 0.35f;
-        const float MaxPathMeters = 10f;
 
         const float SpikeSpeed = 7f;
         const float SpikeMinM = 0.8f;
         const float SpikeClusterM = 1.5f;
         const float SpikeConfirmSec = 0.25f;
+        const float JumpRampSpeed = 3f;
+        const float MaxStepSec = 3f;
+        const double StarveMarginSec = 0.15d;
 
         // 站立：离锚点 StillRadius 内钉住；最近 StillWindowSec 内净位移与散布都小才判回站立
         const float StillRadiusM = 0.5f;
@@ -32,17 +57,12 @@ namespace LetsPiu.Character.Uwb
         const float LateralTauSec = 0.4f;
         const float SlowTauSec = 0.2f;
 
-        const float MaxDirectSpeed = 12f;
-        const float CatchUpSec = 0.6f;
-        const float MaxCatchSpeed = 10f;
+        const float MaxDirectSpeed = 6f;
+        const float CatchUpSec = 1f;
+        const float MaxPlanSpeed = 6f;
+        const float MinPlanSec = 0.15f;
         const float OtherComponentJumpSec = 0.8f;
 
-        // 绕路超过 max(LongDetourMinM, 直线×LongDetourRatio) 视为长绕：先等 LongDetourWaitSec
-        const float LongDetourMinM = 3f;
-        const float LongDetourRatio = 2.5f;
-        const float LongDetourWaitSec = 1.5f;
-        // 直线上不可走总长不超过此值才允许直穿；墙按「厚度 + 2×人体半径 0.15m」被堵，取 0.35m 避免穿过实墙
-        const float ThinObstacleM = 0.35f;
 
         const int StickyRays = 16;
         const float StickyStepM = 0.25f;
@@ -50,6 +70,8 @@ namespace LetsPiu.Character.Uwb
 
         sealed class Track
         {
+            public readonly List<Entry> queue = new List<Entry>(128);
+
             public Vector2 lastOut;
             public bool hasLast;
             public double lastTime;
@@ -71,18 +93,29 @@ namespace LetsPiu.Character.Uwb
             public readonly List<Vector2> histPos = new List<Vector2>(64);
 
             public double otherCompSince = -1d;
-            public double waitSince = -1d;
+
+            public readonly List<Vector2> plan = new List<Vector2>(32);
+            public bool hasPlan;
+            public float planLen;
+            public float planDone;
+            public float planSpeed;
+            public double planEnd;
         }
 
         readonly UwbVenueWalkGrid _grid;
         readonly Dictionary<int, Track> _tracks = new Dictionary<int, Track>(64);
         readonly List<Vector2> _pathScratch = new List<Vector2>(64);
         readonly List<Vector3> _waypointScratch = new List<Vector3>(32);
+        readonly List<Vector3> _drainWaypoints = new List<Vector3>(256);
+
+        public float LookaheadSec { get; set; }
+        /// <summary>播放端总延迟（秒），用于断档时提前出点；0 表示不启用。</summary>
+        public float PresentationDelaySec { get; set; }
+        public bool LogSnaps { get; set; } = true;
+        public List<Vector3> DrainWaypoints => _drainWaypoints;
 
         public int Outputs { get; private set; }
-        public int ViterbiRuns { get; private set; }
         public int Moved { get; private set; }
-        public int Breaks { get; private set; }
         public int Reacquires { get; private set; }
         public int SideFlipBlocked { get; private set; }
         public int SegmentBlocked { get; private set; }
@@ -90,25 +123,22 @@ namespace LetsPiu.Character.Uwb
         public int SpikeHeld { get; private set; }
         public int SpikeAccepted { get; private set; }
         public int CompJumps { get; private set; }
-        public int ThinCrossings { get; private set; }
-        public int LongDetourHolds { get; private set; }
+        public int JumpRamps { get; private set; }
+        public int Plans { get; private set; }
+        public int PlanSpeedCapped { get; private set; }
         public float MaxDisplacement { get; private set; }
         public double SumDisplacement { get; private set; }
-        public float LagSeconds { get; private set; }
 
-        public UwbPositionCorrector(UwbVenueWalkGrid grid, int lagFrames, float presentationDelaySec = 2f)
+        public UwbPositionCorrector(UwbVenueWalkGrid grid, float lookaheadSec)
         {
             _grid = grid;
-            _ = lagFrames;
-            LagSeconds = Mathf.Clamp(presentationDelaySec, 0.5f, 3f);
+            LookaheadSec = Mathf.Max(0f, lookaheadSec);
         }
 
         public void ResetStats()
         {
             Outputs = 0;
-            ViterbiRuns = 0;
             Moved = 0;
-            Breaks = 0;
             Reacquires = 0;
             SideFlipBlocked = 0;
             SegmentBlocked = 0;
@@ -116,8 +146,9 @@ namespace LetsPiu.Character.Uwb
             SpikeHeld = 0;
             SpikeAccepted = 0;
             CompJumps = 0;
-            ThinCrossings = 0;
-            LongDetourHolds = 0;
+            JumpRamps = 0;
+            Plans = 0;
+            PlanSpeedCapped = 0;
             MaxDisplacement = 0f;
             SumDisplacement = 0d;
         }
@@ -136,36 +167,150 @@ namespace LetsPiu.Character.Uwb
                 t.anchor += xz;
                 for (int i = 0; i < t.histPos.Count; i++)
                     t.histPos[i] += xz;
+                for (int i = 0; i < t.plan.Count; i++)
+                    t.plan[i] += xz;
+                for (int i = 0; i < t.queue.Count; i++)
+                {
+                    Entry e = t.queue[i];
+                    e.pos += venueDelta;
+                    t.queue[i] = e;
+                }
             }
         }
 
-        public bool Submit(
-            int playerId,
-            double time,
-            Vector3 venuePos,
-            float yaw,
-            out Vector3 outPos,
-            out float outYaw,
-            out double outTime,
-            out Vector3 outRaw,
-            List<Vector3> waypoints)
+        /// <summary>入队一个 raw 点（time 需对同一玩家单调递增）。结果由 Drain 在 time + LookaheadSec 之后给出。</summary>
+        public void Enqueue(int playerId, double time, Vector3 venuePos, object payload)
         {
-            outRaw = venuePos;
-            outYaw = yaw;
-            outTime = time;
-            waypoints?.Clear();
-
             if (!_tracks.TryGetValue(playerId, out Track t))
             {
                 t = new Track();
                 _tracks.Add(playerId, t);
             }
 
-            float dt = t.hasTime ? Mathf.Clamp((float)(time - t.lastTime), 0.005f, 0.3f) : 0.02f;
+            t.queue.Add(new Entry { time = time, pos = venuePos, payload = payload });
+        }
+
+        /// <summary>处理所有 time ≤ now - LookaheadSec 的点；output 与 DrainWaypoints 在下次调用前有效。</summary>
+        public void Drain(double now, List<Output> output)
+        {
+            output.Clear();
+            _drainWaypoints.Clear();
+            foreach (KeyValuePair<int, Track> kv in _tracks)
+            {
+                Track t = kv.Value;
+                double due = now - LookaheadSec;
+                // 源断档后播放端快要没点可放：本玩家不再等提前看，立刻出点，断档容忍度回到整段总延迟
+                if (PresentationDelaySec > 0f && t.hasTime &&
+                    t.lastTime < now - PresentationDelaySec + StarveMarginSec)
+                    due = now;
+                int n = 0;
+                while (n < t.queue.Count && t.queue[n].time <= due)
+                {
+                    ConditionFuture(t, n);
+                    Entry e = t.queue[n];
+                    _waypointScratch.Clear();
+                    Vector2 outXz = Process(kv.Key, t, e, n + 1, _waypointScratch, out string mode);
+                    output.Add(new Output
+                    {
+                        playerId = kv.Key,
+                        time = e.time,
+                        raw = e.pos,
+                        pos = new Vector3(outXz.x, e.pos.y, outXz.y),
+                        payload = e.payload,
+                        mode = mode,
+                        waypointStart = _drainWaypoints.Count,
+                        waypointCount = _waypointScratch.Count
+                    });
+                    _drainWaypoints.AddRange(_waypointScratch);
+                    n++;
+                }
+
+                if (n > 0)
+                    t.queue.RemoveRange(0, n);
+            }
+        }
+
+        public void Clear()
+        {
+            _tracks.Clear();
+        }
+
+        /// <summary>
+        /// 用前方窗口预处理 raw：一闪即回的飞点直接抹掉；落地不回的跳变改成以跳点为中心、约 JumpRampSpeed 的匀速过渡，
+        /// 角色提前起步、不再「先卡住再冲」。start 为即将处理的点。
+        /// </summary>
+        void ConditionFuture(Track t, int start)
+        {
+            List<Entry> q = t.queue;
+            for (int j = start + 1; j < q.Count; j++)
+            {
+                Vector2 prev = Xz(q[j - 1].pos);
+                Vector2 cur = Xz(q[j].pos);
+                float d = Vector2.Distance(prev, cur);
+                float el = Mathf.Max((float)(q[j].time - q[j - 1].time), 0.02f);
+                if (d <= SpikeMinM || d / el <= SpikeSpeed)
+                    continue;
+
+                int k = j;
+                while (k + 1 < q.Count && Vector2.Distance(Xz(q[k + 1].pos), cur) <= SpikeClusterM)
+                    k++;
+                bool persisted = q[k].time - q[j].time >= SpikeConfirmSec;
+                if (!persisted && k + 1 >= q.Count)
+                    return;
+
+                if (!persisted)
+                {
+                    Vector2 after = Xz(q[k + 1].pos);
+                    double t0 = q[j - 1].time;
+                    double span = Math.Max(q[k + 1].time - t0, 1e-3);
+                    for (int m = j; m <= k; m++)
+                        SetXz(q, m, Vector2.Lerp(prev, after, (float)((q[m].time - t0) / span)));
+                    SpikeHeld++;
+                    j = k;
+                    continue;
+                }
+
+                Vector2 delta = cur - prev;
+                double tj = q[j].time;
+                double maxHalf = tj - q[start].time;
+                double ramp = Math.Min(Math.Max(d / JumpRampSpeed, 0.3d), 2d * maxHalf);
+                if (ramp < 0.05d)
+                    continue;
+                double ts = tj - ramp * 0.5d;
+                double te = ts + ramp;
+                for (int m = start; m < q.Count && q[m].time < te; m++)
+                {
+                    if (q[m].time < ts)
+                        continue;
+                    float u = (float)((q[m].time - ts) / ramp);
+                    Vector2 p = Xz(q[m].pos);
+                    SetXz(q, m, m < j ? p + delta * u : p - delta * (1f - u));
+                }
+                JumpRamps++;
+            }
+        }
+
+        static Vector2 Xz(Vector3 v)
+        {
+            return new Vector2(v.x, v.z);
+        }
+
+        static void SetXz(List<Entry> q, int i, Vector2 p)
+        {
+            Entry e = q[i];
+            e.pos = new Vector3(p.x, e.pos.y, p.y);
+            q[i] = e;
+        }
+
+        Vector2 Process(int playerId, Track t, Entry e, int futureStart, List<Vector3> waypoints, out string modeOut)
+        {
+            double time = e.time;
+            // 上限放宽到 MaxStepSec：源断档后一步就能跟上，时间上的过渡交给播放端按时间戳插值
+            float dt = t.hasTime ? Mathf.Clamp((float)(time - t.lastTime), 0.005f, MaxStepSec) : 0.02f;
             t.lastTime = time;
             t.hasTime = true;
 
-            Vector2 raw = new Vector2(venuePos.x, venuePos.z);
+            Vector2 raw = new Vector2(e.pos.x, e.pos.z);
             string mode = "raw";
 
             Vector2 gated = GateSpike(t, raw, time, dt, ref mode);
@@ -176,8 +321,10 @@ namespace LetsPiu.Character.Uwb
             if (_grid != null && _grid.Ready)
             {
                 ideal = ChooseIdeal(t, filtered, time, out bool forceJump, ref mode);
-                if (t.hasLast && !forceJump)
-                    ideal = FollowOrDetour(t, time, t.lastOut, ideal, dt, speed, waypoints, ref mode);
+                if (forceJump)
+                    t.hasPlan = false;
+                else if (t.hasLast)
+                    ideal = FollowOrPlan(t, futureStart, time, t.lastOut, ideal, dt, speed, waypoints, ref mode);
             }
 
             float disp = Vector2.Distance(ideal, raw);
@@ -189,34 +336,19 @@ namespace LetsPiu.Character.Uwb
             if (disp > MaxDisplacement)
                 MaxDisplacement = disp;
 
-            if (step >= LogSnapJumpM)
+            if (LogSnaps && step >= LogSnapJumpM)
             {
                 Debug.LogWarning(
                     $"[UwbCorrectSnap] id={playerId} mode={mode} " +
                     $"raw=({raw.x:0.##},{raw.y:0.##}) out=({ideal.x:0.##},{ideal.y:0.##}) " +
                     $"shift={disp:0.###}m step={step:0.###}m dt={dt:0.###}s spd={speed:0.##} " +
-                    $"wp={(waypoints != null ? waypoints.Count : 0)}");
+                    $"wp={waypoints.Count}");
             }
 
             t.lastOut = ideal;
             t.hasLast = true;
-            outPos = new Vector3(ideal.x, venuePos.y, ideal.y);
-            return true;
-        }
-
-        public bool Submit(
-            int playerId,
-            double time,
-            Vector3 venuePos,
-            float yaw,
-            out Vector3 outPos,
-            out float outYaw,
-            out double outTime,
-            out Vector3 outRaw)
-        {
-            _waypointScratch.Clear();
-            return Submit(playerId, time, venuePos, yaw,
-                out outPos, out outYaw, out outTime, out outRaw, _waypointScratch);
+            modeOut = mode;
+            return ideal;
         }
 
         Vector2 GateSpike(Track t, Vector2 raw, double time, float dt, ref string mode)
@@ -440,22 +572,9 @@ namespace LetsPiu.Character.Uwb
             return bestScore < float.PositiveInfinity;
         }
 
-        float BlockedLengthOnSegment(Vector2 a, Vector2 b)
-        {
-            float len = Vector2.Distance(a, b);
-            int n = Mathf.Max(1, Mathf.CeilToInt(len / 0.05f));
-            int blocked = 0;
-            for (int i = 1; i < n; i++)
-            {
-                Vector2 p = Vector2.Lerp(a, b, i / (float)n);
-                if (!_grid.IsWalkableVenue(p.x, p.y))
-                    blocked++;
-            }
-            return len * blocked / n;
-        }
-
-        Vector2 FollowOrDetour(
+        Vector2 FollowOrPlan(
             Track t,
+            int futureStart,
             double time,
             Vector2 from,
             Vector2 want,
@@ -464,69 +583,120 @@ namespace LetsPiu.Character.Uwb
             List<Vector3> waypoints,
             ref string mode)
         {
+            if (t.hasPlan)
+                return AdvancePlan(t, time, dt, waypoints, ref mode);
+
             float gap = Vector2.Distance(from, want);
             if (gap < 0.02f)
-            {
-                t.waitSince = -1d;
                 return want;
-            }
 
-            float allowDirect = Mathf.Max(MaxDirectSpeed * dt, 0.3f);
             if (_grid.SegmentWalkable(from, want))
-            {
-                t.waitSince = -1d;
-                return StraightToward(from, want, allowDirect, waypoints, ref mode);
-            }
+                return StraightToward(from, want, MaxDirectSpeed * dt, waypoints, ref mode);
 
             SegmentBlocked++;
+
+            // 以前方窗口里能到达的最远 raw 为终点，只规划这一次
+            Vector2 goal = want;
+            double goalTime = time;
+            PickPlanGoal(t, futureStart, time, from, ref goal, ref goalTime);
+
             _pathScratch.Clear();
-            if (_grid.TryFindPath(from, want, _pathScratch) && _pathScratch.Count >= 2)
+            if (!_grid.TryFindPath(from, goal, _pathScratch) || _pathScratch.Count < 2)
+                return SlideAlongEdge(from, want, gap, rawSpeed, dt, ref mode);
+
+            PathDetours++;
+            _grid.SimplifyPath(_pathScratch);
+            ShortcutPathEnds(_pathScratch, from, goal);
+            float plen = PathLength(_pathScratch);
+            float chord = Mathf.Max(Vector2.Distance(from, goal), 0.2f);
+            float spanSec = (float)(goalTime - time);
+            float planSpeed;
+            if (spanSec >= MinPlanSec)
             {
-                PathDetours++;
-                mode = mode + "+detour";
-                _grid.SimplifyPath(_pathScratch);
-                ShortcutPathEnds(_pathScratch, from, want);
-
-                float plen = PathLength(_pathScratch);
-                float chord = Mathf.Max(gap, 0.2f);
-                if (plen > Mathf.Max(LongDetourMinM, chord * LongDetourRatio))
-                {
-                    // 直线只隔着很薄一层不可走（多为网格把过道 / 箱角堵了）：直接跟 raw 穿过去
-                    if (BlockedLengthOnSegment(from, want) <= ThinObstacleM)
-                    {
-                        ThinCrossings++;
-                        t.waitSince = -1d;
-                        mode = mode + "+thin";
-                        return StraightToward(from, want, allowDirect, waypoints, ref mode);
-                    }
-
-                    // 绕远路：先贴墙等 raw 出来，避免被跳动的目标带着绕大圈；等够了才真绕
-                    if (t.waitSince < 0d)
-                        t.waitSince = time;
-                    if (time - t.waitSince < LongDetourWaitSec)
-                    {
-                        LongDetourHolds++;
-                        mode = mode + "+wait";
-                        Vector2 wallEdge = LastWalkableOnSegment(from, want);
-                        return Vector2.MoveTowards(from, wallEdge, Mathf.Max(rawSpeed, 1.5f) * dt);
-                    }
-
-                    mode = mode + "+long";
-                }
-                else
-                {
-                    t.waitSince = -1d;
-                }
-
-                float follow = rawSpeed * (plen / chord);
-                float catchUp = plen / CatchUpSec;
-                float speed = Mathf.Min(Mathf.Max(follow, catchUp), MaxCatchSpeed);
-                float budget = Mathf.Min(plen, Mathf.Max(speed * dt, 0.05f));
-                Vector2 advanced = AdvanceAlongPath(_pathScratch, budget);
-                FillPathWaypointsUntil(_pathScratch, advanced, waypoints);
-                return advanced;
+                planSpeed = plen / spanSec;
+            }
+            else
+            {
+                // 无提前量（LookaheadSec=0）：退回按 raw 速度×绕路比追，至少 CatchUpSec 内追上
+                planSpeed = Mathf.Max(rawSpeed * (plen / chord), plen / CatchUpSec);
+                spanSec = 0f;
             }
 
+            if (planSpeed > MaxPlanSpeed)
+            {
+                PlanSpeedCapped++;
+                planSpeed = MaxPlanSpeed;
+            }
+
+            Plans++;
+            mode = mode + "+plan";
+            t.plan.Clear();
+            t.plan.AddRange(_pathScratch);
+            t.planLen = plen;
+            t.planDone = 0f;
+            t.planSpeed = Mathf.Max(planSpeed, 0.3f);
+            t.planEnd = spanSec > 0f ? goalTime : time + plen / t.planSpeed;
+            t.hasPlan = true;
+            return AdvancePlan(t, time, dt, waypoints, ref mode);
+        }
+
+        void PickPlanGoal(Track t, int futureStart, double time, Vector2 from, ref Vector2 goal, ref double goalTime)
+        {
+            if (!_grid.TryGetComponentId(from.x, from.y, out int comp))
+                return;
+
+            Vector2 prev = t.acceptedRaw;
+            double prevTime = time;
+            Vector2 best = goal;
+            double bestTime = time;
+            for (int i = futureStart; i < t.queue.Count; i++)
+            {
+                Entry f = t.queue[i];
+                if (f.time > time + LookaheadSec + 1e-6)
+                    break;
+                Vector2 p = new Vector2(f.pos.x, f.pos.z);
+                float elapsed = Mathf.Max((float)(f.time - prevTime), 0.02f);
+                // 前方的飞点不当终点
+                if (Vector2.Distance(p, prev) > SpikeMinM && Vector2.Distance(p, prev) / elapsed > SpikeSpeed)
+                    continue;
+                prev = p;
+                prevTime = f.time;
+
+                Vector2 c = p;
+                if (!_grid.TryGetComponentId(c.x, c.y, out int cc) || cc != comp)
+                {
+                    if (!_grid.TryProjectToWalkable(p.x, p.y, comp, out c))
+                        continue;
+                }
+
+                best = c;
+                bestTime = f.time;
+            }
+
+            goal = best;
+            goalTime = bestTime;
+        }
+
+        Vector2 AdvancePlan(Track t, double time, float dt, List<Vector3> waypoints, ref string mode)
+        {
+            float step = t.planSpeed * dt;
+            // 到点还没走完（被限速）：按上限继续走，不瞬移
+            if (time >= t.planEnd)
+                step = Mathf.Max(step, MaxPlanSpeed * dt);
+            step = Mathf.Min(step, t.planLen - t.planDone);
+
+            float d0 = t.planDone;
+            t.planDone += step;
+            FillPlanWaypoints(t.plan, d0, t.planDone, waypoints);
+            Vector2 p = PointAtDistance(t.plan, t.planDone);
+            if (t.planDone >= t.planLen - 1e-3f)
+                t.hasPlan = false;
+            mode = mode + "+planStep";
+            return p;
+        }
+
+        Vector2 SlideAlongEdge(Vector2 from, Vector2 want, float gap, float rawSpeed, float dt, ref string mode)
+        {
             SideFlipBlocked++;
             mode = mode + "+nopath";
             Vector2 edge = LastWalkableOnSegment(from, want);
@@ -586,30 +756,49 @@ namespace LetsPiu.Character.Uwb
             return len;
         }
 
-        Vector2 AdvanceAlongPath(List<Vector2> path, float budget)
+        static Vector2 PointAtDistance(List<Vector2> path, float dist)
         {
-            if (path == null || path.Count == 0)
+            if (path.Count == 0)
                 return default;
-            if (path.Count == 1)
-                return path[0];
-
-            float left = Mathf.Max(0.05f, budget);
-            Vector2 cur = path[0];
+            float left = Mathf.Max(0f, dist);
             for (int i = 1; i < path.Count; i++)
             {
-                Vector2 next = path[i];
-                float seg = Vector2.Distance(cur, next);
-                if (seg <= left)
-                {
-                    left -= seg;
-                    cur = next;
-                    continue;
-                }
-
-                return Vector2.MoveTowards(cur, next, left);
+                float seg = Vector2.Distance(path[i - 1], path[i]);
+                if (seg >= left)
+                    return seg < 1e-5f ? path[i] : Vector2.Lerp(path[i - 1], path[i], left / seg);
+                left -= seg;
             }
 
             return path[path.Count - 1];
+        }
+
+        // 本步 [d0, d1] 内的拐点必须带上，否则直线插值会切角穿墙；长段再按 PathSampleStepM 加密
+        static void FillPlanWaypoints(List<Vector2> path, float d0, float d1, List<Vector3> waypoints)
+        {
+            float acc = 0f;
+            for (int i = 1; i < path.Count && waypoints.Count < 24; i++)
+            {
+                float seg = Vector2.Distance(path[i - 1], path[i]);
+                float s0 = Mathf.Max(d0, acc);
+                float s1 = Mathf.Min(d1, acc + seg);
+                if (seg > 1e-5f && s1 > s0 + 1e-4f)
+                {
+                    int n = Mathf.FloorToInt((s1 - s0) / PathSampleStepM);
+                    for (int k = 1; k <= n; k++)
+                    {
+                        float u = (s0 + (s1 - s0) * k / (n + 1f) - acc) / seg;
+                        Vector2 p = Vector2.Lerp(path[i - 1], path[i], u);
+                        waypoints.Add(new Vector3(p.x, 0f, p.y));
+                    }
+
+                    if (acc + seg < d1 - 1e-4f)
+                        waypoints.Add(new Vector3(path[i].x, 0f, path[i].y));
+                }
+
+                acc += seg;
+                if (acc >= d1)
+                    break;
+            }
         }
 
         Vector2 LastWalkableOnSegment(Vector2 from, Vector2 to)
@@ -650,41 +839,6 @@ namespace LetsPiu.Character.Uwb
                 float u = i / (n + 1f);
                 Vector2 p = Vector2.Lerp(from, to, u);
                 waypoints.Add(new Vector3(p.x, 0f, p.y));
-            }
-        }
-
-        void FillPathWaypointsUntil(List<Vector2> path, Vector2 until, List<Vector3> waypoints)
-        {
-            if (waypoints == null || path == null || path.Count < 2)
-                return;
-
-            float traveled = 0f;
-            Vector2 prev = path[0];
-            for (int i = 1; i < path.Count; i++)
-            {
-                Vector2 cur = path[i];
-                float seg = Vector2.Distance(prev, cur);
-                if (seg < 1e-4f)
-                    continue;
-
-                float toUntil = Vector2.Distance(prev, until);
-                bool hitUntil = toUntil <= seg + 0.05f &&
-                                Vector2.Distance(cur, until) + toUntil <= seg + 0.12f;
-                Vector2 end = hitUntil ? until : cur;
-                float useLen = Vector2.Distance(prev, end);
-                int n = Mathf.Max(1, Mathf.CeilToInt(useLen / PathSampleStepM));
-                for (int k = 1; k < n; k++)
-                {
-                    if (waypoints.Count >= 12)
-                        return;
-                    Vector2 p = Vector2.Lerp(prev, end, k / (float)n);
-                    waypoints.Add(new Vector3(p.x, 0f, p.y));
-                }
-
-                traveled += useLen;
-                if (hitUntil || traveled >= MaxPathMeters)
-                    return;
-                prev = cur;
             }
         }
     }

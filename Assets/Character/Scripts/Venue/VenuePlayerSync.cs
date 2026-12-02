@@ -46,6 +46,9 @@ namespace LetsPiu.Character
 
         public static VenuePlayerSync Current { get; private set; }
 
+        /// <summary>每帧角色实际摆放后回调（玩家 id，世界坐标），用于穿墙审计。</summary>
+        public event Action<int, Vector3> Presented;
+
         public int BackSteps { get; private set; }
         public float MaxBackStepSec { get; private set; }
 
@@ -355,6 +358,7 @@ namespace LetsPiu.Character
 
             track.view.Show(world, rot, hp, maxHp);
             RecordStep(track, world);
+            Presented?.Invoke(track.view.Id, world);
         }
 
         void RecordLatency(VenuePlayerSnapshot snapshot, Vector3 world)
@@ -440,8 +444,11 @@ namespace LetsPiu.Character
             else
                 list.Add(sample);
 
-            // 缓冲要比回放延迟长，否则回放时间落到最旧的点之前，玩家会被钉在最旧点上走一截停一截
+            // 缓冲要比回放延迟长，否则回放时间落到最旧的点之前，玩家会被钉在最旧点上走一截停一截；
+            // 断档后回放时间会落后于 now-delay，未播放的点不能裁
             double keep = sample.time - Math.Max(1d, interpolationDelay + 0.75d);
+            if (track.started)
+                keep = Math.Min(keep, track.presentedTime - 0.1d);
             int drop = 0;
             while (drop < list.Count - 2 && list[drop + 1].time < keep)
                 drop++;
@@ -449,9 +456,9 @@ namespace LetsPiu.Character
                 list.RemoveRange(0, drop);
             // 2s 延迟 + 拐点采样需要更长队列，32 会裁掉历史导致卡顿后瞬移
             int maxSamples = Mathf.Clamp(
-                Mathf.CeilToInt((interpolationDelay + 1.5f) * 60f),
+                Mathf.CeilToInt((interpolationDelay + (float)Uwb.UwbPlayback.MaxRenderLagSec + 1.5f) * 60f),
                 64,
-                256);
+                512);
             if (list.Count > maxSamples)
                 list.RemoveRange(0, list.Count - maxSamples);
         }
@@ -467,6 +474,14 @@ namespace LetsPiu.Character
             double renderTime = samples.Count == 1
                 ? samples[0].time
                 : Time.timeAsDouble - Math.Max(0d, interpolationDelay);
+            // 源断档超过缓冲时人会停在最后一点；新数据到了不直接跳到 now-delay，而是从停下处按 CatchUpRate 倍速追回，
+            // 落后超过 MaxRenderLagSec 才放弃追赶直接对齐
+            if (track.started && samples.Count > 1)
+            {
+                double behind = renderTime - track.presentedTime;
+                if (behind > 0d && behind < Uwb.UwbPlayback.MaxRenderLagSec)
+                    renderTime = Math.Min(renderTime, track.presentedTime + Time.deltaTime * Uwb.UwbPlayback.CatchUpRate);
+            }
             if (renderTime > samples[last].time)
             {
                 renderTime = samples[last].time;
@@ -507,6 +522,7 @@ namespace LetsPiu.Character
 
             track.view.Show(world, rot, hp, maxHp);
             RecordStep(track, world);
+            Presented?.Invoke(track.view.Id, world);
 
             if (!track.started)
                 track.presentedTime = renderTime - 0.0001d;

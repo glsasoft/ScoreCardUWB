@@ -22,11 +22,11 @@ namespace LetsPiu.Character.Uwb
         readonly Dictionary<string, long> _lastDeviceTimeMs = new Dictionary<string, long>(64);
         readonly Dictionary<int, double> _lastPoseStamp = new Dictionary<int, double>(64);
         readonly Dictionary<int, Vector3> _lastPoseVenue = new Dictionary<int, Vector3>(64);
-        readonly Dictionary<int, double> _clockOffset = new Dictionary<int, double>(64);
-        readonly Dictionary<int, double> _clockOffsetAt = new Dictionary<int, double>(64);
+        readonly UwbStampClock _clock = new UwbStampClock();
         readonly List<VenuePlayerSnapshot> _batch = new List<VenuePlayerSnapshot>(64);
         readonly List<Vector3> _routePoints = new List<Vector3>(32);
-        readonly List<float> _routeCum = new List<float>(32);
+        readonly List<double> _routeTimes = new List<double>(32);
+        readonly List<UwbPositionCorrector.Output> _corrected = new List<UwbPositionCorrector.Output>(64);
         int _staleDropped;
         int _ageDropped;
         readonly UwbCoordinateMapper _mapper;
@@ -36,10 +36,19 @@ namespace LetsPiu.Character.Uwb
         readonly float _pushAllInterval;
         UwbRecorder _recorder;
         UwbSessionTrace _sessionTrace;
+        UwbWallAudit _wallAudit;
         UwbPositionCorrector _corrector;
         VenueSpace _debugSpace;
         UwbRawPositionMarkers _rawMarkers;
-        readonly List<Vector3> _correctWaypoints = new List<Vector3>(32);
+
+        sealed class PendingPose
+        {
+            public UwbTagRegistry.Binding binding;
+            public UwbPosEvent evt;
+            public QueuedRaw queued;
+            public long dequeueTicks;
+            public Vector3 venueVel;
+        }
         float _pushAcc;
         int _accepted;
         int _parseFail;
@@ -73,43 +82,10 @@ namespace LetsPiu.Character.Uwb
             _lastDeviceTimeMs.Clear();
             _lastPoseStamp.Clear();
             _lastPoseVenue.Clear();
-            _clockOffset.Clear();
-            _clockOffsetAt.Clear();
+            _clock.Clear();
+            _corrector?.Clear();
             _sync?.ResetDeviceTimeWatermarks();
             ResetAgeStats();
-        }
-
-        // 用 deviceTime 打时间戳：本机时钟偏移跟踪最小到达延迟（缓慢上漂），
-        // 且最多落后到达时刻 MaxStampLagSec，网络成批到达时走速不再忽快忽慢
-        const double MaxStampLagSec = 0.35d;
-        const double OffsetDriftPerSec = 0.05d;
-
-        double StampFor(int playerId, long deviceTimeMs, double now)
-        {
-            double stamp = now;
-            if (deviceTimeMs > 0)
-            {
-                double dev = deviceTimeMs / 1000d;
-                double est = now - dev;
-                if (_clockOffset.TryGetValue(playerId, out double offset))
-                {
-                    double since = Math.Max(0d, now - _clockOffsetAt[playerId]);
-                    offset = Math.Min(offset + OffsetDriftPerSec * since, est);
-                    offset = Math.Max(offset, est - MaxStampLagSec);
-                }
-                else
-                {
-                    offset = est;
-                }
-
-                _clockOffset[playerId] = offset;
-                _clockOffsetAt[playerId] = now;
-                stamp = dev + offset;
-            }
-
-            if (_lastPoseStamp.TryGetValue(playerId, out double last) && stamp <= last + 0.001d)
-                stamp = last + 0.001d;
-            return stamp;
         }
 
         public UwbVenueBridge(
@@ -134,7 +110,11 @@ namespace LetsPiu.Character.Uwb
 
         public void SetSessionTrace(UwbSessionTrace trace)
         {
+            _wallAudit?.Dispose();
+            _wallAudit = null;
             _sessionTrace = trace;
+            if (trace != null && _sync != null && _sync.space != null)
+                _wallAudit = new UwbWallAudit(_sync, trace);
         }
 
         /// <summary>
@@ -293,42 +273,33 @@ namespace LetsPiu.Character.Uwb
                 // 黄点始终跟原始定位；角色走纠偏后的缓冲轨迹
                 _rawMarkers?.UpdateMarker(binding.playerId, binding.displayName, rawVenue);
 
-                float yaw = 0f;
-                double stamp = StampFor(binding.playerId, evt.deviceTimeMs, now);
-                bool didCorrect = false;
-                _correctWaypoints.Clear();
+                double stamp = _clock.Stamp(binding.playerId, evt.deviceTimeMs, now);
+                var pose = new PendingPose
+                {
+                    binding = binding,
+                    evt = evt,
+                    queued = queued,
+                    dequeueTicks = dequeueTicks,
+                    venueVel = venueVel
+                };
 
+                // 纠偏器先压队列，等 LookaheadSec 后统一出结果（处理时能看到前方 raw）
                 if (_corrector != null)
-                {
-                    if (!_corrector.Submit(binding.playerId, stamp, rawVenue, yaw,
-                            out venue, out yaw, out stamp, out Vector3 correctedRaw, _correctWaypoints))
-                        continue;
-                    rawVenue = correctedRaw;
-                    didCorrect = true;
-                    DrawCorrection(rawVenue, venue);
-                }
-
-                _sessionTrace?.EnqueuePose(
-                    binding.playerId,
-                    evt.uid,
-                    binding.displayName,
-                    evt.deviceTimeMs,
-                    rawVenue,
-                    venue,
-                    didCorrect);
-
-                // 折线按弧长铺在 (prevStamp, stamp] 内：匀速走完本段，终点时刻不后延（不额外滞后）
-                if (!_usePushAll)
-                    PushRoute(binding, evt, queued, dequeueTicks, venue, venueVel, stamp);
+                    _corrector.Enqueue(binding.playerId, stamp, rawVenue, pose);
                 else
-                {
-                    var snap = MakeSnap(binding, evt, queued, dequeueTicks, venue, venueVel, stamp);
-                    _latest[binding.playerId] = snap;
-                    _lastPoseStamp[binding.playerId] = stamp;
-                    _lastPoseVenue[binding.playerId] = venue;
-                }
+                    Emit(pose, stamp, rawVenue, venue, false, null, 0, 0, null);
+            }
 
-                _accepted++;
+            if (_corrector != null)
+            {
+                _corrector.Drain(now, _corrected);
+                List<Vector3> wps = _corrector.DrainWaypoints;
+                for (int i = 0; i < _corrected.Count; i++)
+                {
+                    UwbPositionCorrector.Output o = _corrected[i];
+                    DrawCorrection(o.raw, o.pos);
+                    Emit((PendingPose)o.payload, o.time, o.raw, o.pos, true, wps, o.waypointStart, o.waypointCount, o.mode);
+                }
             }
 
             _rawMarkers?.Tick();
@@ -349,59 +320,57 @@ namespace LetsPiu.Character.Uwb
             _sync.PushAll(_batch);
         }
 
-        void PushRoute(
-            UwbTagRegistry.Binding binding,
-            UwbPosEvent evt,
-            QueuedRaw queued,
-            long dequeueTicks,
+        void Emit(
+            PendingPose pose,
+            double stamp,
+            Vector3 rawVenue,
             Vector3 venue,
-            Vector3 venueVel,
-            double stamp)
+            bool corrected,
+            List<Vector3> waypoints,
+            int waypointStart,
+            int waypointCount,
+            string mode)
         {
+            UwbTagRegistry.Binding binding = pose.binding;
             int id = binding.playerId;
-            double prevStamp = stamp - 0.05d;
-            if (_lastPoseStamp.TryGetValue(id, out double lastStamp) && lastStamp < stamp - 0.001d)
-                prevStamp = lastStamp;
+            _sessionTrace?.EnqueuePose(
+                id,
+                pose.evt.uid,
+                binding.displayName,
+                pose.evt.deviceTimeMs,
+                rawVenue,
+                venue,
+                corrected,
+                mode,
+                waypoints,
+                waypointStart,
+                waypointCount);
 
-            _routePoints.Clear();
-            if (_lastPoseVenue.TryGetValue(id, out Vector3 prevVenue))
-                _routePoints.Add(prevVenue);
-            else
-                _routePoints.Add(venue);
-
-            for (int i = 0; i < _correctWaypoints.Count; i++)
-                _routePoints.Add(_correctWaypoints[i]);
-            _routePoints.Add(venue);
-
-            _routeCum.Clear();
-            _routeCum.Add(0f);
-            float total = 0f;
-            for (int i = 1; i < _routePoints.Count; i++)
+            if (_usePushAll)
             {
-                Vector3 a = _routePoints[i - 1];
-                Vector3 b = _routePoints[i];
-                float dx = b.x - a.x;
-                float dz = b.z - a.z;
-                total += Mathf.Sqrt(dx * dx + dz * dz);
-                _routeCum.Add(total);
+                _latest[id] = MakeSnap(binding, pose.evt, pose.queued, pose.dequeueTicks, venue, pose.venueVel, stamp);
             }
-
-            // 按弧长把折线铺进 (prevStamp, stamp]：本段内匀速；终点锁 stamp，不把时间轴往后推
-            double span = Math.Max(0.02d, stamp - prevStamp);
-            for (int i = 1; i < _routePoints.Count; i++)
+            else
             {
-                double t = stamp;
-                if (total > 1e-4f && i < _routePoints.Count - 1)
-                    t = prevStamp + span * (_routeCum[i] / total);
-
-                var snap = MakeSnap(
-                    binding, evt, queued, dequeueTicks, _routePoints[i], venueVel, t);
-                _latest[id] = snap;
-                _sync.Push(snap);
+                // 折线按弧长铺在 (prevStamp, stamp] 内：匀速走完本段，终点时刻不后延（不额外滞后）
+                double prevStamp = stamp - 0.05d;
+                if (_lastPoseStamp.TryGetValue(id, out double lastStamp) && lastStamp < stamp - 0.001d)
+                    prevStamp = lastStamp;
+                Vector3 start = _lastPoseVenue.TryGetValue(id, out Vector3 prevVenue) ? prevVenue : venue;
+                UwbRoute.Spread(start, waypoints, waypointStart, waypointCount, venue, prevStamp, stamp,
+                    _routePoints, _routeTimes);
+                for (int i = 0; i < _routePoints.Count; i++)
+                {
+                    var snap = MakeSnap(
+                        binding, pose.evt, pose.queued, pose.dequeueTicks, _routePoints[i], pose.venueVel, _routeTimes[i]);
+                    _latest[id] = snap;
+                    _sync.Push(snap);
+                }
             }
 
             _lastPoseStamp[id] = stamp;
             _lastPoseVenue[id] = venue;
+            _accepted++;
         }
 
         VenuePlayerSnapshot MakeSnap(

@@ -13,7 +13,8 @@ namespace LetsPiu.Character.Uwb
     /// 行类型：
     /// - meta：会话头
     /// - raw：IPS 原始推送全文
-    /// - pose：映射后原始点 + 纠偏后点（游戏用位置）
+    /// - pose：映射后原始点 + 纠偏后点（游戏用位置）+ 纠偏分支 mode + 与上一点之间的路点 wp
+    /// - wall：角色渲染位置贴近/进入/穿过真实碰撞体的一段过程（UwbWallAudit）
     /// </summary>
     public sealed class UwbSessionTrace : IDisposable
     {
@@ -93,7 +94,11 @@ namespace LetsPiu.Character.Uwb
             long deviceTimeMs,
             Vector3 rawVenue,
             Vector3 outVenue,
-            bool corrected)
+            bool corrected,
+            string mode = null,
+            System.Collections.Generic.List<Vector3> waypoints = null,
+            int waypointStart = 0,
+            int waypointCount = 0)
         {
             if (!_running)
                 return;
@@ -101,6 +106,21 @@ namespace LetsPiu.Character.Uwb
                 return;
 
             var inv = CultureInfo.InvariantCulture;
+            var wp = new StringBuilder();
+            if (waypoints != null && waypointCount > 0)
+            {
+                wp.Append(",\"wp\":[");
+                for (int i = 0; i < waypointCount; i++)
+                {
+                    Vector3 w = waypoints[waypointStart + i];
+                    if (i > 0)
+                        wp.Append(',');
+                    wp.Append('[').Append(w.x.ToString("0.###", inv)).Append(',')
+                        .Append(w.z.ToString("0.###", inv)).Append(']');
+                }
+                wp.Append(']');
+            }
+
             string line =
                 "{\"kind\":\"pose\",\"ms\":" + NowMs() +
                 ",\"id\":" + playerId +
@@ -113,10 +133,19 @@ namespace LetsPiu.Character.Uwb
                 ",\"z\":" + rawVenue.z.ToString("0.####", inv) + "}" +
                 ",\"out\":{\"x\":" + outVenue.x.ToString("0.####", inv) +
                 ",\"y\":" + outVenue.y.ToString("0.####", inv) +
-                ",\"z\":" + outVenue.z.ToString("0.####", inv) + "}}";
+                ",\"z\":" + outVenue.z.ToString("0.####", inv) + "}" +
+                ",\"mode\":\"" + Escape(mode ?? "") + "\"" + wp + "}";
             _queue.Enqueue(line);
             Interlocked.Increment(ref _poseLines);
             _signal.Set();
+        }
+
+        /// <summary>写一行已拼好的 JSON（调用方保证格式）。</summary>
+        public void EnqueueJsonLine(string line)
+        {
+            if (!_running || string.IsNullOrEmpty(line))
+                return;
+            EnqueueLine(line);
         }
 
         public void Dispose()

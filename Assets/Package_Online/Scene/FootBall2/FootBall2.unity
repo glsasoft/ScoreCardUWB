@@ -2337,7 +2337,8 @@ MonoBehaviour:
   enableCorrection: 1
   correctionLagFrames: 0
   correctionGridCell: 0.25
-  livePresentationDelaySec: 2
+  livePresentationDelaySec: 2.5
+  correctionLookaheadSec: 2
   correctionDebugDraw: 1
   disableLegacyMockFeed: 1
   ensureSettingsPanel: 1
