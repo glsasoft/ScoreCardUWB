@@ -1,5 +1,8 @@
 # IPS Tool 标签参数查询与批量设置
 
+
+地图地址:http://192.168.110.254:8080/#/tool/map/devices/?buildingId=1&mapId=2
+
 适用环境：本机局域网 Nooploop IPS Tool（示例 `http://192.168.110.254:8080`）。  
 地图页示例：`/#/tool/map/devices/?buildingId=1&mapId=2`
 
