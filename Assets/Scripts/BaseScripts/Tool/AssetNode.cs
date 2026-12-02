@@ -8,23 +8,41 @@ namespace LetsPiu
     public class AssetNode : MonoBehaviour
     {
         private static uint startId = 0;
-        private static Dictionary<uint, HashSet<HandleBase>> handleMap = new Dictionary<uint, HashSet<HandleBase>>();
-        private static Dictionary<uint, HashSet<AssetNode>> nodeMap = new Dictionary<uint, HashSet<AssetNode>>();
-        private static Dictionary<uint, HashSet<HandleBase>> inactiveHandleMap = new Dictionary<uint, HashSet<HandleBase>>();
-        private static Dictionary<HandleBase, uint> allHandleIdMap = new Dictionary<HandleBase, uint>();
+        private static Dictionary<HandleBase, uint> handleToIdMap = new Dictionary<HandleBase, uint>();
+        private static Dictionary<uint, HandleBase> idToHandleMap = new Dictionary<uint, HandleBase>();
+        private static Dictionary<uint, int> countMap = new Dictionary<uint, int>();
 
         public static void AddHandle(HandleBase handle, GameObject attachedObj)
         {
+            if (!Application.isPlaying)
+                return;
+
             if (handle == null)
                 return;
 
             if (attachedObj == null)
             {
-                // 资源句柄释放可以减少该资源的引用计数，当资源引用计数为零的时候，可以使用资源卸载方法卸载资源包。
-                handle.Dispose();
+                if (!handleToIdMap.ContainsKey(handle))
+                {
+                    // 资源句柄释放可以减少该资源的引用计数，当资源引用计数为零的时候，可以使用资源卸载方法卸载资源包。
+                    handle.Dispose();
+                }
                 Debug.LogError(handle.GetType().Name + " Address: " + handle.GetAssetInfo().Address + " 附加的GameObject为Null");
                 return;
             }
+
+            uint handleId = 0;
+            if (handleToIdMap.TryGetValue(handle, out uint existId))
+            {
+                handleId = existId;
+            }
+            else
+            {
+                handleId = ++startId;
+            }
+
+            handleToIdMap[handle] = handleId;
+            idToHandleMap[handleId] = handle;
 
             AssetNode node = attachedObj.GetComponent<AssetNode>();
             if (node == null)
@@ -32,86 +50,50 @@ namespace LetsPiu
                 node = attachedObj.AddComponent<AssetNode>();
             }
 
-            if (allHandleIdMap.TryGetValue(handle, out uint existId) && node.m_AssetsId > 0 && existId != node.m_AssetsId)
+            if (!node.handleIds.Contains(handleId))
             {
-                Debug.LogError(handle.GetType().Name + " Address: " + handle.GetAssetInfo().Address + " 不能附加到两个分组之中，组一: " + existId + " 组二: " + node.m_AssetsId);
-                return;
-            }
+                node.handleIds.Add(handleId);
 
-            if (node.m_AssetsId == 0)
-            {
-                if (existId > 0)
-                    node.m_AssetsId = existId;
-                else
-                    node.m_AssetsId = ++startId;
-            }
-
-            allHandleIdMap[handle] = node.m_AssetsId;
-
-            if (!node.m_IsAwaked)
-            {
-                if (existId > 0)
-                    return;
-
-                if (!inactiveHandleMap.TryGetValue(node.m_AssetsId, out var inactiveHandles) || inactiveHandles == null)
+                if (node.m_IsAwaked)
                 {
-                    inactiveHandles = new HashSet<HandleBase>();
-                    inactiveHandleMap[node.m_AssetsId] = inactiveHandles;
+                    if (countMap.TryGetValue(handleId, out int count))
+                        countMap[handleId] = count + 1;
+                    else
+                        countMap[handleId] = 1;
                 }
-                inactiveHandles.Add(handle);
-
-                Debug.LogWarning(handle.GetType().Name + " Address: " + handle.GetAssetInfo().Address + " 附加到了未激活的GameObject");
-                return;
             }
-
-            if (!handleMap.TryGetValue(node.m_AssetsId, out var handles) || handles == null)
-            {
-                handles = new HashSet<HandleBase>();
-                handleMap[node.m_AssetsId] = handles;
-            }
-            handles.Add(handle);
-
-            node.Awake();
         }
 
         public static void DisposeHandle(GameObject obj)
         {
-            if (obj == null)
-            {
+            if (!Application.isPlaying)
                 return;
-            }
+
+            if (obj == null)
+                return;
 
             AssetNode node = obj.GetComponent<AssetNode>();
             if (node == null)
-            {
                 return;
-            }
-            if (!node.m_IsAwaked)
-            {
-                ReleaseHandles(inactiveHandleMap, node.m_AssetsId);
-            }
 
             Object.DestroyImmediate(node);
         }
 
-        private static void ReleaseHandles(Dictionary<uint, HashSet<HandleBase>> param_handleMap, uint assetId)
+        private static void ReleaseHandle(uint handleId)
         {
-            if (param_handleMap.TryGetValue(assetId, out var handles) && handles != null)
+            if (idToHandleMap.TryGetValue(handleId, out var handle))
             {
-                foreach (HandleBase handle in handles)
-                {
-                    // 资源句柄释放可以减少该资源的引用计数，当资源引用计数为零的时候，可以使用资源卸载方法卸载资源包。
-                    handle.Dispose();
-                    allHandleIdMap.Remove(handle);
-                }
+                // 资源句柄释放可以减少该资源的引用计数，当资源引用计数为零的时候，可以使用资源卸载方法卸载资源包。
+                handle.Dispose();
+                handleToIdMap.Remove(handle);
+                idToHandleMap.Remove(handleId);
             }
-            param_handleMap.Remove(assetId);
         }
 
 
         [HideInInspector]
         [SerializeField]
-        private uint m_AssetsId = 0;
+        private List<uint> handleIds = new List<uint>();
 
         private bool m_IsAwaked = false;
 
@@ -122,41 +104,27 @@ namespace LetsPiu
 
             m_IsAwaked = true;
 
-            if (m_AssetsId > 0)
+            foreach (uint id in handleIds)
             {
-                if (inactiveHandleMap.TryGetValue(m_AssetsId, out var inactiveHandles) && inactiveHandles != null)
-                {
-                    if (!handleMap.TryGetValue(m_AssetsId, out var handles) || handles == null)
-                    {
-                        handles = new HashSet<HandleBase>();
-                        handleMap[m_AssetsId] = handles;
-                    }
-                    handles.UnionWith(inactiveHandles);
-                    inactiveHandleMap.Remove(m_AssetsId);
-                }
-
-                if (!nodeMap.TryGetValue(m_AssetsId, out var nodes) || nodes == null)
-                {
-                    nodes = new HashSet<AssetNode>();
-                    nodeMap[m_AssetsId] = nodes;
-                }
-                nodes.Add(this);
+                if (countMap.TryGetValue(id, out int count))
+                    countMap[id] = count + 1;
+                else
+                    countMap[id] = 1;
             }
         }
 
         private void OnDestroy()
         {
-            if (m_AssetsId > 0)
+            foreach (uint id in handleIds)
             {
-                if (nodeMap.TryGetValue(m_AssetsId, out var nodes) && nodes != null)
+                if (countMap.TryGetValue(id, out int count))
                 {
-                    nodes.Remove(this);
-                }
-
-                if (nodes != null && nodes.Count <= 0)
-                {
-                    nodeMap.Remove(m_AssetsId);
-                    ReleaseHandles(handleMap, m_AssetsId);
+                    countMap[id] = --count;
+                    if (count <= 0)
+                    {
+                        countMap.Remove(id);
+                        ReleaseHandle(id);
+                    }
                 }
             }
         }
@@ -165,7 +133,17 @@ namespace LetsPiu
         {
             if (!m_IsAwaked)
             {
-                ReleaseHandles(inactiveHandleMap, m_AssetsId);
+                foreach (uint id in handleIds)
+                {
+                    if (countMap.TryGetValue(id, out int count))
+                    {
+                        if (count <= 0)
+                        {
+                            countMap.Remove(id);
+                            ReleaseHandle(id);
+                        }
+                    }
+                }
             }
         }
     }
