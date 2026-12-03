@@ -170,8 +170,9 @@ namespace LetsPiu
                 return;
 
             var handle = m_ResLoader.GetAsset(res);
+            if (handle == null)
+                return;
             var assetObj = handle.AssetObject;
-            handle.Dispose();
 
             if (m_Image != null)
             {

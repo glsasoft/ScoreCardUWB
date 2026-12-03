@@ -62,9 +62,15 @@ namespace LetsPiu.UI.UIScript.WebViewScripts
                 resLoader.AddRes("ScanQRCodeBridge", ResType.Text);
                 await resLoader.StartLoad();
                 var handle = resLoader.GetAsset("ScanQRCodeBridge");
-                var textAsset = handle.AssetObject as TextAsset;
+                var textAsset = handle != null ? handle.AssetObject as TextAsset : null;
+                if (textAsset == null)
+                {
+                    Debug.LogError("[ScanQRCodeBridgeWebView] ScanQRCodeBridge 加载失败");
+                    resLoader.ReleaseAll();
+                    return;
+                }
                 var html = textAsset.text;
-                handle.Dispose();
+                resLoader.ReleaseAll();
                 compactWebView.LoadContent(html);
                 //unitWebview设置背景透明
                 compactWebView.SetBackgroundColor(Color.clear);

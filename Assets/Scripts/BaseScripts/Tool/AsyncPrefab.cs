@@ -92,10 +92,10 @@ namespace LetsPiu
                 return;
 
             var handle = m_ResLoader.GetAsset(res);
-            var assetObj = handle.AssetObject;
-            handle.Dispose();
+            if (handle == null)
+                return;
 
-            var go = assetObj as GameObject;
+            var go = handle.AssetObject as GameObject;
             if (go != null)
             {
                 var instance = Instantiate(go, transform);

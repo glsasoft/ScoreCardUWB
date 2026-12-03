@@ -6,7 +6,6 @@ using System.Collections.Generic;
 using LetsPiu.Base.BaseScripts.Define;
 using UnityEngine;
 using UnityEngine.Events;
-using YooAsset;
 
 namespace LetsPiu
 {
@@ -71,7 +70,6 @@ namespace LetsPiu
 
         // 页面列表
         List<PageInfo> m_PageList = new List<PageInfo>();
-        List<AssetHandle> m_HandleList = new List<AssetHandle>();
         // 面板改变事件
         PanelChangeEvent m_OnPanelChanged = new PanelChangeEvent();
 
@@ -341,12 +339,6 @@ namespace LetsPiu
                 }
 
                 m_PageList.Clear();
-
-                for (int i = 0; i < m_HandleList.Count; i++)
-                {
-                    m_HandleList[i].Dispose();
-                }
-                m_HandleList.Clear();
             }
             else
             {
@@ -753,9 +745,7 @@ namespace LetsPiu
             }
 
             var handle = pageInfo.loader.GetAsset(pageInfo.data.name);
-            m_HandleList.Add(handle);
-            GameObject prefab = handle.AssetObject as GameObject;
-            handle.Dispose();
+            GameObject prefab = handle != null ? handle.AssetObject as GameObject : null;
             if (prefab == null)
             {
                 Debug.LogWarning("[UIPanelActive:CreateAllSubPages]can't find resource " + pageInfo.data.name);

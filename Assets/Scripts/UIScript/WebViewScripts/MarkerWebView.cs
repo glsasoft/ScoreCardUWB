@@ -77,9 +77,15 @@ namespace LetsPiu.UI.UIScript.WebViewScripts
                 resLoader.AddRes("CustomMarkerMap", ResType.Text);
                 await resLoader.StartLoad();
                 var handle = resLoader.GetAsset("CustomMarkerMap");
-                var textAsset = handle.AssetObject as TextAsset;
+                var textAsset = handle != null ? handle.AssetObject as TextAsset : null;
+                if (textAsset == null)
+                {
+                    Debug.LogError("[MarkerWebView] CustomMarkerMap 加载失败");
+                    resLoader.ReleaseAll();
+                    return;
+                }
                 var html = textAsset.text;
-                handle.Dispose();
+                resLoader.ReleaseAll();
                 compactWebView.LoadContent(html);
                 //unitWebview设置背景透明，以实现圆形webview
                 compactWebView.SetBackgroundColor(Color.clear);
@@ -990,6 +996,8 @@ namespace LetsPiu.UI.UIScript.WebViewScripts
             var asset = m_DefaultPackage.GetAssetInfos("HTMlIMG");
             Debug.Log("MarkerWebView WriteImages() 获取HTMlIMG资源数量: " + asset.Length);
             var loader = new ResLoader();
+            try
+            {
             for (var i = 0; i < asset.Length; i++)
             {
                 loader.AddRes(asset[i].Address, ResType.Texture2D);
@@ -1002,10 +1010,12 @@ namespace LetsPiu.UI.UIScript.WebViewScripts
             {
                 Debug.Log("MarkerWebView WriteImages() 写入图片: " + res.Address);
                 var handle = loader.GetAsset(res.Address);
-                var tex = handle.AssetObject as Texture2D;
-                tex = AppUtils.MakeTextureReadable(tex);
-                handle.Dispose();
+                var source = handle != null ? handle.AssetObject as Texture2D : null;
+                var tex = AppUtils.MakeTextureReadable(source);
                 Debug.Log("MarkerWebView WriteImages() 获取Texture2D成功 text==null?: " + (tex==null));
+                if (tex == null)
+                    return false;
+
                 var resName = res.Address;
                 var tempPath = System.IO.Path.Combine(Application.temporaryCachePath, "images/"+resName+".png");
                 var dir = System.IO.Path.GetDirectoryName(tempPath);
@@ -1031,11 +1041,17 @@ namespace LetsPiu.UI.UIScript.WebViewScripts
                 }
                 // 清理
                 Destroy(tempTexture);
+                Destroy(tex);
             }
             var timeElapsed = DateTime.Now - start;
             Debug.Log("MarkerWebView WriteImages() 所有图片写入完成 耗时: " + timeElapsed.TotalSeconds + "秒");
             await UniTask.SwitchToMainThread();
             return true;
+            }
+            finally
+            {
+                loader.ReleaseAll();
+            }
         }
     }
 }

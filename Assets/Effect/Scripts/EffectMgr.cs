@@ -113,8 +113,8 @@ namespace LetsPiu.Base
                 if (pool.Prefab == null)
                 {
                     var handle = pool.Loader.GetAsset(pool.Name);
-                    pool.Prefab = handle.AssetObject as GameObject;
-                    handle.Dispose();
+                    if (handle != null)
+                        pool.Prefab = handle.AssetObject as GameObject;
                 }
 
                 // 加载完成前已经释放的请求，不再创建实例

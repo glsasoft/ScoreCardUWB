@@ -74,9 +74,8 @@ namespace LetsPiu.UI
             m_ResLoader.AddRes(address, ResType.Prefab, path =>
             {
                 var handle = m_ResLoader.GetAsset(path);
-                if (handle.AssetObject is GameObject prefab)
+                if (handle != null && handle.AssetObject is GameObject prefab)
                     m_PrefabCache[address] = prefab;
-                handle.Dispose();
             });
 
             await m_ResLoader.StartLoad();

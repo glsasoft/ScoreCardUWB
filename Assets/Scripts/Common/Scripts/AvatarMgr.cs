@@ -3,7 +3,6 @@ using LetsPiu.Base;
 using LetsPiu.Common.Network.Model.Http.Play;
 using System.Collections.Generic;
 using UnityEngine;
-using YooAsset;
 
 namespace LetsPiu.Main
 {
@@ -34,8 +33,8 @@ namespace LetsPiu.Main
                 {
                     // 加载资源
                     var assetHandle = m_ResLoader.GetAsset(path);
-                    m_dicAvatarOriginRes[resId] = assetHandle.AssetObject as GameObject;
-                    assetHandle.Dispose();
+                    if (assetHandle != null)
+                        m_dicAvatarOriginRes[resId] = assetHandle.AssetObject as GameObject;
                 });
 
                 await m_ResLoader.StartLoad();

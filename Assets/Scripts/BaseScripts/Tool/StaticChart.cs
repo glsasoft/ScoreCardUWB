@@ -131,9 +131,15 @@ namespace LetsPiu.Common.Charts.Scripts
             var resLoader = new ResLoader();
             resLoader.AddRes("Charts", ResType.Prefab);
             var handle = resLoader.GetAsset("Charts");
-            var textAsset = handle.AssetObject as TextAsset;
+            var textAsset = handle != null ? handle.AssetObject as TextAsset : null;
+            if (textAsset == null)
+            {
+                Debug.LogError("[StaticChart] Charts 加载失败");
+                resLoader.ReleaseAll();
+                return null;
+            }
             var html = textAsset.text;
-            handle.Dispose();
+            resLoader.ReleaseAll();
             var complete = false;
             Texture2D texture = null;
 #if UNITY_EDITOR_WIN || (UNITY_ANDROID && UNITY_EDITOR)
