@@ -276,9 +276,18 @@ namespace LetsPiu.Character
         {
             Vector2 xz = default;
             if (UwbMockBattleHooks.GetCannonVenueXz != null)
+            {
                 xz = UwbMockBattleHooks.GetCannonVenueXz(venueTeam);
+            }
             else
-                xz = venueTeam == 0 ? new Vector2(8f, 8f) : new Vector2(-8f, -8f);
+            {
+                // 队伍号 0=蓝 1=红；直接取场景里真实大炮的位置
+                GameObject cannon = GameObject.Find(venueTeam == 0 ? "Cannon_Blue" : "Cannon_Red");
+                Transform skin = cannon != null ? cannon.transform.Find("Cannon_Skin") : null;
+                if (skin != null)
+                    return skin.position;
+                xz = venueTeam == 0 ? new Vector2(-9.4f, -12.1f) : new Vector2(10.5f, 4.6f);
+            }
 
             var sync = VenuePlayerSync.Current;
             Vector3 venue = new Vector3(xz.x, 0f, xz.y);

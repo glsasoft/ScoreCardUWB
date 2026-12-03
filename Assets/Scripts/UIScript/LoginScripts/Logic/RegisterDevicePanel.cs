@@ -250,7 +250,7 @@ namespace LetsPiu.UI.UIScript.LoginScripts.Logic
             HttpJsonResponse<DeviceInfo5S> resp;
             try
             {
-                resp = await HttpConnector.Instance.RegisterDeviceAsync(deviceCode, DeviceType5S.UnityScoreCard);
+                resp = await HttpConnector.Instance.RegisterDeviceAsync(deviceCode, DeviceType5S.UwbScoreCard);
             }
             catch (Exception e)
             {

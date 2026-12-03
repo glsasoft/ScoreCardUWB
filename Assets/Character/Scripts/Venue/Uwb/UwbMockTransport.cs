@@ -686,10 +686,8 @@ namespace LetsPiu.Character.Uwb
         void BindBattleHooks()
         {
             UwbMockBattleHooks.GetSpawnVenueXz = team => TeamHome(team);
-            UwbMockBattleHooks.GetCannonVenueXz = team =>
-            {
-                return TeamHome(team);
-            };
+            // 3D 层队伍号 0=蓝 1=红，Mock 内部 0=红 1=蓝，取炮位前要反转
+            UwbMockBattleHooks.GetCannonVenueXz = venueTeam => TeamHome(1 - venueTeam);
             UwbMockBattleHooks.GetPlayerVenueXz = playerId =>
             {
                 if (_agents == null)
