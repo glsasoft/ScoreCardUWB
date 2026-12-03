@@ -42,6 +42,7 @@ namespace LetsPiu
 
         public ResLoader()
         {
+            HandleWatch.Register(this);
             try
             {
                 m_DefaultPackage = YooAssets.GetPackage(Constants.DEFAULT_PACKAGE);
@@ -50,11 +51,6 @@ namespace LetsPiu
             {
                 Debug.LogException(ex);
             }
-        }
-
-        ~ResLoader()
-        {
-            ReleaseAll();
         }
 
         // 加载进度
@@ -185,6 +181,7 @@ namespace LetsPiu
             if (m_ResCallBacks != null)
                 m_ResCallBacks.Clear();
 
+            HandleWatch.UntrackAll(this);
             foreach (var pair in m_HandleMap)
             {
                 var handle = pair.Value;
@@ -283,6 +280,7 @@ namespace LetsPiu
                 }
 
                 m_HandleMap[address] = handle;
+                HandleWatch.Track(this, handle);
                 InvokeResCallback(addressKey, address);
                 CommitLoaded(addressKey, version);
             }
@@ -364,6 +362,7 @@ namespace LetsPiu
             if (handle == null)
                 return;
 
+            HandleWatch.Untrack(this, handle);
             string mappedAddress = null;
             foreach (var pair in m_HandleMap)
             {
@@ -389,6 +388,151 @@ namespace LetsPiu
         {
             int index = addressKey.IndexOf('_');
             return (addressKey.Substring(index + 1), (ResType)int.Parse(addressKey.Substring(0, index)));
+        }
+
+        // 加载器被回收且没有调用 ReleaseAll 时，下一帧在主线程释放仍有效的句柄
+        static class HandleWatch
+        {
+            class Slot
+            {
+                public WeakReference<ResLoader> Owner;
+                public List<HandleBase> Handles = new();
+            }
+
+            static readonly List<Slot> s_Slots = new();
+            static bool s_Hooked;
+
+            sealed class LoopItem : IPlayerLoopItem
+            {
+                public static readonly LoopItem Instance = new();
+
+                public bool MoveNext()
+                {
+                    try
+                    {
+                        Tick();
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.LogException(ex);
+                    }
+                    return true;
+                }
+            }
+
+            [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+            static void ResetHook()
+            {
+                s_Hooked = false;
+            }
+
+            [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+            static void HookOnPlay()
+            {
+                EnsureHook();
+            }
+
+            public static void Register(ResLoader owner)
+            {
+                if (owner == null || Find(owner) != null)
+                    return;
+                EnsureHook();
+                s_Slots.Add(new Slot { Owner = new WeakReference<ResLoader>(owner) });
+            }
+
+            public static void Track(ResLoader owner, HandleBase handle)
+            {
+                if (owner == null || handle == null)
+                    return;
+                EnsureHook();
+                var slot = Find(owner);
+                if (slot == null)
+                {
+                    Register(owner);
+                    slot = Find(owner);
+                    if (slot == null)
+                        return;
+                }
+
+                var handles = slot.Handles;
+                for (int i = 0; i < handles.Count; i++)
+                {
+                    if (handles[i] == handle)
+                        return;
+                }
+                handles.Add(handle);
+            }
+
+            public static void Untrack(ResLoader owner, HandleBase handle)
+            {
+                var slot = Find(owner);
+                if (slot == null || handle == null)
+                    return;
+                var handles = slot.Handles;
+                for (int i = handles.Count - 1; i >= 0; i--)
+                {
+                    if (handles[i] == handle)
+                        handles.RemoveAt(i);
+                }
+            }
+
+            public static void UntrackAll(ResLoader owner)
+            {
+                var slot = Find(owner);
+                if (slot != null)
+                    slot.Handles.Clear();
+            }
+
+            static void EnsureHook()
+            {
+                if (s_Hooked)
+                    return;
+                try
+                {
+                    PlayerLoopHelper.AddAction(PlayerLoopTiming.Update, LoopItem.Instance);
+                    s_Hooked = true;
+                }
+                catch (InvalidOperationException)
+                {
+                }
+            }
+
+            static void Tick()
+            {
+                for (int i = s_Slots.Count - 1; i >= 0; i--)
+                {
+                    var slot = s_Slots[i];
+                    if (slot.Owner.TryGetTarget(out _))
+                        continue;
+
+                    var handles = slot.Handles;
+                    for (int h = 0; h < handles.Count; h++)
+                    {
+                        var handle = handles[h];
+                        if (handle == null || !handle.IsValid)
+                            continue;
+                        try
+                        {
+                            handle.Release();
+                        }
+                        catch (Exception ex)
+                        {
+                            Debug.LogException(ex);
+                        }
+                    }
+                    s_Slots.RemoveAt(i);
+                }
+            }
+
+            static Slot Find(ResLoader owner)
+            {
+                for (int i = 0; i < s_Slots.Count; i++)
+                {
+                    if (s_Slots[i].Owner.TryGetTarget(out var target) && ReferenceEquals(target, owner))
+                        return s_Slots[i];
+                }
+                return null;
+            }
         }
     }
 }
