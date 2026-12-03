@@ -18,6 +18,8 @@ public static class AutoOfflineReleasePipeline
 
     const string JobAndroid = "Android";
     const string JobWindows = "Windows";
+    const string JobLinuxX64 = "LinuxX64";
+    const string JobMacOs = "MacOs";
 
     static bool s_UpdateHooked;
     static bool s_TickEntered;
@@ -34,6 +36,30 @@ public static class AutoOfflineReleasePipeline
             BuildTargetGroup.Standalone,
             BuildTarget.StandaloneWindows64,
             openExplorerOnSuccess);
+    }
+
+    public static void StartLinuxX64(bool openExplorerOnSuccess)
+    {
+        Start(
+            JobLinuxX64,
+            BuildTargetGroup.Standalone,
+            BuildTarget.StandaloneLinux64,
+            openExplorerOnSuccess);
+    }
+
+    public static void StartMacOs(bool openExplorerOnSuccess)
+    {
+        Start(
+            JobMacOs,
+            BuildTargetGroup.Standalone,
+            BuildTarget.StandaloneOSX,
+            openExplorerOnSuccess);
+    }
+
+    /// <summary>兼容旧调用名。</summary>
+    public static void StartLinuxArm64(bool openExplorerOnSuccess)
+    {
+        StartLinuxX64(openExplorerOnSuccess);
     }
 
     static void Start(
@@ -58,15 +84,39 @@ public static class AutoOfflineReleasePipeline
         {
             ApplyWindowsScriptingBackendForCurrentEditor();
         }
+        else if (job == JobLinuxX64)
+        {
+            LinuxX64ReleaseBuilder.ApplyLinuxX64Architecture();
+        }
+        else if (job == JobMacOs)
+        {
+            MacOsReleaseBuilder.ApplyMacOsBuildSettings();
+        }
 
         if (!EditorUserBuildSettings.SwitchActiveBuildTarget(group, target))
         {
             Clear();
-            Fail(
-                job,
-                job == JobWindows
-                    ? "无法切换到 StandaloneWindows64。请确认已安装对应 Windows Build Support。"
-                    : "无法切换到 Android。请确认已安装 Android Build Support。");
+            string hint;
+            if (job == JobWindows)
+            {
+                hint = "无法切换到 StandaloneWindows64。请确认已安装对应 Windows Build Support。";
+            }
+            else if (job == JobLinuxX64)
+            {
+                hint =
+                    "无法切换到 StandaloneLinux64。请在 Unity Hub 安装 Linux Build Support（IL2CPP）后重开工程。";
+            }
+            else if (job == JobMacOs)
+            {
+                hint =
+                    "无法切换到 StandaloneOSX。请在 Unity Hub 安装 Mac Build Support（IL2CPP）后重开工程。";
+            }
+            else
+            {
+                hint = "无法切换到 Android。请确认已安装 Android Build Support。";
+            }
+
+            Fail(job, hint);
             return;
         }
 
@@ -137,6 +187,13 @@ public static class AutoOfflineReleasePipeline
             return;
         }
 
+        // 兼容进行中的旧 Session 任务名
+        if (job == "LinuxArm64")
+        {
+            job = JobLinuxX64;
+            SessionState.SetString(KeyJob, job);
+        }
+
         if (EditorApplication.isCompiling || EditorApplication.isUpdating)
         {
             return;
@@ -166,6 +223,14 @@ public static class AutoOfflineReleasePipeline
             if (job == JobWindows)
             {
                 ApplyWindowsScriptingBackendForCurrentEditor();
+            }
+            else if (job == JobLinuxX64)
+            {
+                LinuxX64ReleaseBuilder.ApplyLinuxX64Architecture();
+            }
+            else if (job == JobMacOs)
+            {
+                MacOsReleaseBuilder.ApplyMacOsBuildSettings();
             }
 
             SessionState.SetString(KeyPhase, PhaseOfflineRunning);
@@ -211,6 +276,14 @@ public static class AutoOfflineReleasePipeline
             {
                 WindowsReleaseBuilder.BuildPlayerAfterOffline(openExplorer);
             }
+            else if (job == JobLinuxX64)
+            {
+                LinuxX64ReleaseBuilder.BuildPlayerAfterOffline(openExplorer);
+            }
+            else if (job == JobMacOs)
+            {
+                MacOsReleaseBuilder.BuildPlayerAfterOffline(openExplorer);
+            }
             else
             {
                 Fail(job, $"未知任务：{job}");
@@ -231,7 +304,24 @@ public static class AutoOfflineReleasePipeline
 
     static void Fail(string job, string message)
     {
-        string tag = job == JobWindows ? "[WindowsReleaseBuilder]" : "[AndroidReleaseApkBuilder]";
+        string tag;
+        if (job == JobWindows)
+        {
+            tag = "[WindowsReleaseBuilder]";
+        }
+        else if (job == JobLinuxX64 || job == "LinuxArm64")
+        {
+            tag = "[LinuxX64ReleaseBuilder]";
+        }
+        else if (job == JobMacOs)
+        {
+            tag = "[MacOsReleaseBuilder]";
+        }
+        else
+        {
+            tag = "[AndroidReleaseApkBuilder]";
+        }
+
         Debug.LogError($"{tag} {message}");
         if (Application.isBatchMode)
         {

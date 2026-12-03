@@ -129,6 +129,8 @@ namespace LetsPiu.Character
                 SetColor(_bodyMaterial, color);
                 SetColor(_tracerMaterial, color);
                 if (_fillImage) _fillImage.color = color;
+                if (VenuePrematchLook.Active)
+                    VenuePrematchLook.ApplyTo(this);
             }
             _shownHp = int.MinValue;
         }

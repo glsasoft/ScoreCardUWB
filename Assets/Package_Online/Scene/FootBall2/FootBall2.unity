@@ -2252,11 +2252,11 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   space: {fileID: 0}
   modelPrefab: {fileID: 973057003}
-  interpolationDelay: 0.3
+  interpolationDelay: 0
   removeAfterSeconds: 2
   gaitReferenceSpeed: 1.5
   modelYawOffset: 0
-  statusHeight: 5
+  statusHeight: 2.15
   snapToGround: 1
   showWorldStatus: 1
 --- !u!114 &70417606
@@ -2335,8 +2335,10 @@ MonoBehaviour:
   usePushAll: 0
   pushAllInterval: 0.1
   enableCorrection: 1
-  correctionLagFrames: 5
-  correctionGridCell: 0.25
+  correctionLagFrames: 0
+  correctionGridCell: 0.1
+  livePresentationDelaySec: 2.5
+  correctionLookaheadSec: 2
   correctionDebugDraw: 1
   disableLegacyMockFeed: 1
   ensureSettingsPanel: 1
@@ -107781,21 +107783,6 @@ PrefabInstance:
     m_Modifications:
     - target: {fileID: 4964461994549820431, guid: aeafa08efebe8354a9e0fb602fdfeb96,
         type: 3}
-      propertyPath: m_LocalScale.x
-      value: 1
-      objectReference: {fileID: 0}
-    - target: {fileID: 4964461994549820431, guid: aeafa08efebe8354a9e0fb602fdfeb96,
-        type: 3}
-      propertyPath: m_LocalScale.y
-      value: 1
-      objectReference: {fileID: 0}
-    - target: {fileID: 4964461994549820431, guid: aeafa08efebe8354a9e0fb602fdfeb96,
-        type: 3}
-      propertyPath: m_LocalScale.z
-      value: 1
-      objectReference: {fileID: 0}
-    - target: {fileID: 4964461994549820431, guid: aeafa08efebe8354a9e0fb602fdfeb96,
-        type: 3}
       propertyPath: m_LocalPosition.x
       value: 0
       objectReference: {fileID: 0}
@@ -107843,11 +107830,6 @@ PrefabInstance:
         type: 3}
       propertyPath: m_LocalEulerAnglesHint.z
       value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 4964461994549820431, guid: aeafa08efebe8354a9e0fb602fdfeb96,
-        type: 3}
-      propertyPath: m_ConstrainProportionsScale
-      value: 1
       objectReference: {fileID: 0}
     - target: {fileID: 5741701728217196213, guid: aeafa08efebe8354a9e0fb602fdfeb96,
         type: 3}

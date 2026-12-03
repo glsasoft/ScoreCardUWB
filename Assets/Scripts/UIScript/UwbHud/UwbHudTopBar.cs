@@ -17,8 +17,10 @@ namespace LetsPiu.UI
         [SerializeField] TMP_Text taskTitleText;
         [SerializeField] TMP_Text taskBodyText;
         [SerializeField] UwbScoreBar scoreBar;
+        [SerializeField] GameObject taskBarRoot;
 
         int m_Seconds = int.MinValue;
+        bool m_Waiting;
         int m_RedScore = int.MinValue;
         int m_BlueScore = int.MinValue;
         int m_RedEliminated = int.MinValue;
@@ -26,13 +28,43 @@ namespace LetsPiu.UI
         string m_TaskTitle;
         string m_TaskBody;
 
+        public void SetTaskBarVisible(bool visible)
+        {
+            if (taskBarRoot == null && taskTitleText != null)
+                taskBarRoot = taskTitleText.transform.parent != null
+                    ? taskTitleText.transform.parent.gameObject
+                    : null;
+            if (taskBarRoot != null && taskBarRoot.activeSelf != visible)
+                taskBarRoot.SetActive(visible);
+        }
+
         public void Refresh()
         {
-            int seconds = UwbHudData.RemainSeconds < 0f ? -1 : Mathf.CeilToInt(UwbHudData.RemainSeconds);
-            if (m_Seconds != seconds)
+            bool waiting = UwbHudData.IsPreMatchWait;
+            if (m_Waiting != waiting)
             {
-                m_Seconds = seconds;
-                timerText.text = seconds < 0 ? "--:--" : (seconds / 60).ToString("D2") + ":" + (seconds % 60).ToString("D2");
+                m_Waiting = waiting;
+                m_Seconds = int.MinValue;
+            }
+
+            if (waiting)
+            {
+                // 赛前显示本场总时长，不倒计时
+                int total = Mathf.Max(0, Mathf.RoundToInt(UwbHudData.MatchDurationSeconds));
+                if (m_Seconds != total)
+                {
+                    m_Seconds = total;
+                    timerText.text = FormatClock(total);
+                }
+            }
+            else
+            {
+                int seconds = UwbHudData.RemainSeconds < 0f ? -1 : Mathf.CeilToInt(UwbHudData.RemainSeconds);
+                if (m_Seconds != seconds)
+                {
+                    m_Seconds = seconds;
+                    timerText.text = seconds < 0 ? "--:--" : FormatClock(seconds);
+                }
             }
 
             bool scoreChanged = false;
@@ -76,6 +108,11 @@ namespace LetsPiu.UI
                 m_TaskBody = UwbHudData.TaskBody;
                 taskBodyText.text = m_TaskBody;
             }
+        }
+
+        static string FormatClock(int seconds)
+        {
+            return (seconds / 60).ToString("D2") + ":" + (seconds % 60).ToString("D2");
         }
     }
 }

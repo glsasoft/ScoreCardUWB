@@ -63,14 +63,42 @@ namespace LetsPiu.Character.Uwb
 
     public enum UwbSourceMode
     {
-        LiveMqtt = 0,
-        LiveUdp = 1,
-        Mock = 2,
-        Replay = 3
+        LiveWs = 0,
+        LiveMqtt = 1,
+        LiveUdp = 2,
+        Mock = 3,
+        Replay = 4
     }
 
     public static class UwbPosParser
     {
+        /// <summary>
+        /// IPS Tool WS 心跳等非定位消息：忽略即可，勿计解析失败。
+        /// </summary>
+        public static bool IsIgnorableNonPos(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json))
+                return true;
+            try
+            {
+                JObject obj = JObject.Parse(json);
+                string name = obj.Value<string>("name");
+                if (string.IsNullOrEmpty(name))
+                    return false;
+                return name.Equals("Ping", StringComparison.OrdinalIgnoreCase) ||
+                       name.Equals("Ack", StringComparison.OrdinalIgnoreCase) ||
+                       name.Equals("Call", StringComparison.OrdinalIgnoreCase) ||
+                       name.Equals("CancelCall", StringComparison.OrdinalIgnoreCase) ||
+                       name.Equals("Alarm", StringComparison.OrdinalIgnoreCase) ||
+                       name.Equals("TransmitData", StringComparison.OrdinalIgnoreCase) ||
+                       name.Equals("GatewayRevSignal", StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         /// <summary>
         /// 支持官方裸 JSON，以及 piupiu-map 旧桥接外壳 type=14 + data 字符串。
         /// </summary>
@@ -116,7 +144,8 @@ namespace LetsPiu.Character.Uwb
                 !string.Equals(msg.name, "Pos", StringComparison.OrdinalIgnoreCase))
                 return false;
 
-            float[] pos = msg.data != null ? msg.data.pos : null;
+            // 与 IPS 网页一致：优先用 optPoses 最后一点，否则回退 data.pos
+            float[] pos = PickDisplayPos(msg.data);
             if (pos == null || pos.Length < 2)
             {
                 // 旧桥仅 sn+pos，可能没有 name 字段
@@ -158,6 +187,20 @@ namespace LetsPiu.Character.Uwb
                 rawJson = json
             };
             return !string.IsNullOrEmpty(evt.uid);
+        }
+
+        static float[] PickDisplayPos(UwbPosData data)
+        {
+            if (data == null)
+                return null;
+            if (data.optPoses != null && data.optPoses.Count > 0)
+            {
+                float[] opt = data.optPoses[data.optPoses.Count - 1];
+                if (opt != null && opt.Length >= 2)
+                    return opt;
+            }
+
+            return data.pos;
         }
     }
 }

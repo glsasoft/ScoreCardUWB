@@ -8,8 +8,9 @@ using UnityEngine;
 namespace LetsPiu.Character.Uwb
 {
     /// <summary>
-    /// 回放按日 jsonl。支持循环时段 [rangeStart, rangeEnd]（秒，相对文件内 t）。
-    /// 无文件或无帧时不回放。
+    /// 回放 jsonl 原始 UWB 推送。支持：
+    /// - 按日录制：{"t", "ms", "raw"}
+    /// - 会话 trace：{"kind":"raw","ms","raw"}（忽略 meta/pose）
     /// </summary>
     public sealed class UwbReplayTransport : IUwbTransport
     {
@@ -37,8 +38,6 @@ namespace LetsPiu.Character.Uwb
         public double ClipStart => _clipStart;
         public double ClipEnd => _clipEnd;
 
-        /// <param name="rangeStart">时段起点秒；&lt;0 表示文件最小 t</param>
-        /// <param name="rangeEnd">时段终点秒；&lt;0 或 &lt;=start 表示文件最大 t</param>
         public UwbReplayTransport(string path, bool loop = true, float speed = 1f,
             double rangeStart = -1, double rangeEnd = -1)
         {
@@ -60,44 +59,30 @@ namespace LetsPiu.Character.Uwb
                 return;
             }
 
-            double fileMin = double.MaxValue;
-            double fileMax = double.MinValue;
-            var all = new List<Frame>(4096);
-            foreach (string line in File.ReadLines(_path, Encoding.UTF8))
+            if (!TryLoadFrames(_path, _frames, out string err))
             {
-                if (string.IsNullOrWhiteSpace(line))
-                    continue;
-                try
-                {
-                    JObject obj = JObject.Parse(line);
-                    double t = obj.Value<double?>("t") ?? 0;
-                    string raw = obj.Value<string>("raw");
-                    if (string.IsNullOrEmpty(raw))
-                        continue;
-                    all.Add(new Frame { t = t, raw = raw });
-                    if (t < fileMin) fileMin = t;
-                    if (t > fileMax) fileMax = t;
-                }
-                catch
-                {
-                    // skip
-                }
-            }
-
-            if (all.Count == 0)
-            {
-                Debug.LogWarning("[UwbReplay] 文件无有效帧: " + _path);
+                Debug.LogWarning("[UwbReplay] " + err);
                 return;
             }
 
+            double fileMin = _frames[0].t;
+            double fileMax = _frames[_frames.Count - 1].t;
             _clipStart = _rangeStart >= 0 ? _rangeStart : fileMin;
             _clipEnd = _rangeEnd > _clipStart ? _rangeEnd : fileMax;
-            for (int i = 0; i < all.Count; i++)
+
+            if (_clipStart > fileMin || _clipEnd < fileMax)
             {
-                Frame f = all[i];
-                if (f.t < _clipStart || f.t > _clipEnd)
-                    continue;
-                _frames.Add(f);
+                var clipped = new List<Frame>(_frames.Count);
+                for (int i = 0; i < _frames.Count; i++)
+                {
+                    Frame f = _frames[i];
+                    if (f.t < _clipStart || f.t > _clipEnd)
+                        continue;
+                    clipped.Add(f);
+                }
+
+                _frames.Clear();
+                _frames.AddRange(clipped);
             }
 
             if (_frames.Count == 0)
@@ -111,8 +96,92 @@ namespace LetsPiu.Character.Uwb
             _index = 0;
             _running = true;
             Debug.Log(
-                $"[UwbReplay] frames={_frames.Count}/{all.Count} " +
+                $"[UwbReplay] frames={_frames.Count} " +
                 $"range=[{_clipStart:0.##},{_clipEnd:0.##}] loop={_loop} file={_path}");
+        }
+
+        static bool TryLoadFrames(string path, List<Frame> into, out string error)
+        {
+            error = null;
+            into.Clear();
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            {
+                error = "文件不存在: " + path;
+                return false;
+            }
+
+            long firstMs = 0;
+            bool haveFirstMs = false;
+            try
+            {
+                foreach (string line in File.ReadLines(path, Encoding.UTF8))
+                {
+                    if (string.IsNullOrWhiteSpace(line))
+                        continue;
+                    try
+                    {
+                        JObject obj = JObject.Parse(line);
+                        string kind = obj.Value<string>("kind");
+                        if (string.Equals(kind, "meta", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(kind, "pose", StringComparison.OrdinalIgnoreCase))
+                            continue;
+
+                        string raw = obj.Value<string>("raw");
+                        if (string.IsNullOrEmpty(raw))
+                            continue;
+
+                        double t;
+                        double? tField = obj.Value<double?>("t");
+                        if (tField.HasValue)
+                        {
+                            t = tField.Value;
+                        }
+                        else
+                        {
+                            long? ms = obj.Value<long?>("ms");
+                            if (!ms.HasValue)
+                                continue;
+                            if (!haveFirstMs)
+                            {
+                                firstMs = ms.Value;
+                                haveFirstMs = true;
+                            }
+
+                            t = (ms.Value - firstMs) / 1000.0;
+                        }
+
+                        into.Add(new Frame { t = t, raw = raw });
+                    }
+                    catch
+                    {
+                        // skip
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                error = "读取失败: " + e.Message;
+                return false;
+            }
+
+            if (into.Count == 0)
+            {
+                error = "文件无有效 raw 帧: " + path;
+                return false;
+            }
+
+            into.Sort((a, b) => a.t.CompareTo(b.t));
+            return true;
+        }
+
+        public static bool TryCountRawFrames(string path, out int count)
+        {
+            count = 0;
+            var tmp = new List<Frame>(256);
+            if (!TryLoadFrames(path, tmp, out _))
+                return false;
+            count = tmp.Count;
+            return true;
         }
 
         public void Stop()
@@ -143,7 +212,7 @@ namespace LetsPiu.Character.Uwb
             else
             {
                 _running = false;
-                Debug.Log("[UwbReplay] finished");
+                Debug.Log("[UwbReplay] finished (once)");
             }
         }
 

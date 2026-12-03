@@ -78,6 +78,48 @@ namespace LetsPiu.Character.Uwb
             return list;
         }
 
+        /// <summary>
+        /// 仿真可选文件：按日 uwb_*.jsonl + sessions/uwb_session_*.jsonl，新→旧。
+        /// </summary>
+        public static List<UwbRecordFileInfo> ListAllSimFiles(string directory)
+        {
+            var list = new List<UwbRecordFileInfo>();
+            if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
+                return list;
+
+            void AddGlob(string dir, string pattern)
+            {
+                if (!Directory.Exists(dir))
+                    return;
+                foreach (string path in Directory.GetFiles(dir, pattern))
+                {
+                    var fi = new FileInfo(path);
+                    string name = fi.Name ?? "";
+                    string dateKey = "";
+                    Match m = DayFile.Match(name);
+                    if (m.Success)
+                        dateKey = m.Groups[1].Value;
+                    else if (name.StartsWith("uwb_session_", StringComparison.OrdinalIgnoreCase) &&
+                             name.Length >= 20)
+                        dateKey = name.Substring(12, 8);
+
+                    list.Add(new UwbRecordFileInfo
+                    {
+                        path = path,
+                        fileName = name,
+                        dateKey = dateKey,
+                        sizeBytes = fi.Length,
+                        lastWrite = fi.LastWriteTime
+                    });
+                }
+            }
+
+            AddGlob(directory, "uwb_*.jsonl");
+            AddGlob(Path.Combine(directory, "sessions"), "uwb_session_*.jsonl");
+            list.Sort((a, b) => b.lastWrite.CompareTo(a.lastWrite));
+            return list;
+        }
+
         public static bool TryProbeTimeRange(string path, out double minT, out double maxT, out int lineCount)
         {
             minT = 0;
@@ -87,6 +129,7 @@ namespace LetsPiu.Character.Uwb
                 return false;
 
             bool any = false;
+            long firstMs = 0;
             try
             {
                 foreach (string line in File.ReadLines(path, Encoding.UTF8))
@@ -96,18 +139,40 @@ namespace LetsPiu.Character.Uwb
                     try
                     {
                         JObject obj = JObject.Parse(line);
-                        double? t = obj.Value<double?>("t");
-                        if (!t.HasValue)
+                        string kind = obj.Value<string>("kind");
+                        if (string.Equals(kind, "meta", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(kind, "pose", StringComparison.OrdinalIgnoreCase))
                             continue;
+
+                        string raw = obj.Value<string>("raw");
+                        if (string.IsNullOrEmpty(raw))
+                            continue;
+
+                        double t;
+                        double? tField = obj.Value<double?>("t");
+                        if (tField.HasValue)
+                        {
+                            t = tField.Value;
+                        }
+                        else
+                        {
+                            long? ms = obj.Value<long?>("ms");
+                            if (!ms.HasValue)
+                                continue;
+                            if (!any)
+                                firstMs = ms.Value;
+                            t = (ms.Value - firstMs) / 1000.0;
+                        }
+
                         if (!any)
                         {
-                            minT = maxT = t.Value;
+                            minT = maxT = t;
                             any = true;
                         }
                         else
                         {
-                            if (t.Value < minT) minT = t.Value;
-                            if (t.Value > maxT) maxT = t.Value;
+                            if (t < minT) minT = t;
+                            if (t > maxT) maxT = t;
                         }
 
                         lineCount++;

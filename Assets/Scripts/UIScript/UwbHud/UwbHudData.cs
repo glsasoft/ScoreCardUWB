@@ -24,6 +24,12 @@ namespace LetsPiu.UI
         public bool IsDead => hp <= 0;
     }
 
+    public enum UwbHudPhase
+    {
+        Fighting = 0,
+        PreMatchWait = 1,
+    }
+
     /// <summary>
     /// 单屏比分牌游戏中 HUD 的数据入口。对战数据接入后（MQTT 击杀/比分/倒计时）往这里写即可，HUD 自己读。
     /// 没写过的字段保持默认值显示。
@@ -45,8 +51,16 @@ namespace LetsPiu.UI
         public static int RedEliminated;
         public static int BlueEliminated;
 
-        /// <summary>剩余比赛秒数，小于 0 显示 --:--。</summary>
+        /// <summary>剩余比赛秒数，小于 0 显示 --:--。赛前不倒计时，顶栏改显示 <see cref="MatchDurationSeconds"/>。</summary>
         public static float RemainSeconds = -1f;
+
+        /// <summary>本场比赛总时长（秒）。赛前顶栏固定显示该值，开打后由 RemainSeconds 倒计时。</summary>
+        public static float MatchDurationSeconds = 300f;
+
+        /// <summary>当前 HUD 阶段。赛前等待叠层、任务条、底栏是否显示都读它。</summary>
+        public static UwbHudPhase Phase = UwbHudPhase.Fighting;
+
+        public static bool IsPreMatchWait => Phase == UwbHudPhase.PreMatchWait;
 
         /// <summary>true 时由 HUD 面板生成演示数据（只在 UWB Mock 数据源下打开）。</summary>
         public static bool UseMock;
@@ -94,6 +108,8 @@ namespace LetsPiu.UI
         {
             RedScore = BlueScore = RedEliminated = BlueEliminated = 0;
             RemainSeconds = -1f;
+            MatchDurationSeconds = 300f;
+            Phase = UwbHudPhase.Fighting;
             RosterLayoutEpoch = 0;
             ExpectedRoster = 0;
             s_Stats.Clear();

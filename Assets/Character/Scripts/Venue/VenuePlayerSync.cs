@@ -1,14 +1,13 @@
 using System;
 using System.Collections.Generic;
+using LetsPiu.Character.Uwb;
 using UnityEngine;
 
 namespace LetsPiu.Character
 {
     /// <summary>
-    /// 客户端位置同步。服务器接入后，在主线程把玩家快照交给 Push 或 PushAll。
-    /// Push 更新单个玩家；PushAll 用整份名单替换，名单里没有的玩家会立刻移除。
-    /// 超过 removeAfterSeconds 没有任何更新的玩家也会移除。
-    /// 位置按 interpolationDelay 回放，血量和射击用最新一包，避免血条跟着位置一起滞后。
+    /// 客户端位置同步。UWB 延迟模式下按轨迹时间回放（Bridge 已按弧长匀速铺点），
+    /// 显示点再短平滑；血量/射击仍用最新包。delay=0 时直播直贴。
     /// </summary>
     [DisallowMultipleComponent]
     public class VenuePlayerSync : MonoBehaviour
@@ -37,9 +36,18 @@ namespace LetsPiu.Character
             public bool hasLastWorld;
             public float stepEma;
             public double lastArrival;
+            public Vector3 venueVel;
+            public Vector3 targetWorld;
+            public Vector3 displayWorld;
+            public Vector3 smoothVel;
+            public bool hasTarget;
+            public long lastDeviceTimeMs;
         }
 
         public static VenuePlayerSync Current { get; private set; }
+
+        /// <summary>每帧角色实际摆放后回调（玩家 id，世界坐标），用于穿墙审计。</summary>
+        public event Action<int, Vector3> Presented;
 
         public int BackSteps { get; private set; }
         public float MaxBackStepSec { get; private set; }
@@ -78,8 +86,8 @@ namespace LetsPiu.Character
         [Tooltip("玩家模型。留空时用胶囊代替，方便美术场景还没好时先看同步。")]
         public GameObject modelPrefab;
 
-        [Tooltip("回放比最新数据包晚多少秒。要大于发送间隔，两包之间才有缓冲可插值。")]
-        public float interpolationDelay = 0.3f;
+        [Tooltip("回放比最新数据包晚多少秒。直播跟手建议 0。")]
+        public float interpolationDelay = 0f;
 
         [Tooltip("多久没收到这个玩家就从场景里拿走。")]
         public float removeAfterSeconds = 2f;
@@ -176,6 +184,13 @@ namespace LetsPiu.Character
             Accept(snapshot);
         }
 
+        /// <summary>上游重连/IPS 重启后 deviceTime 可能回退，清掉水位以免新包一直被当旧包丢弃。</summary>
+        public void ResetDeviceTimeWatermarks()
+        {
+            foreach (Track track in _tracks.Values)
+                track.lastDeviceTimeMs = 0;
+        }
+
         public void PushAll(IReadOnlyList<VenuePlayerSnapshot> snapshots)
         {
             if (snapshots == null)
@@ -207,10 +222,13 @@ namespace LetsPiu.Character
             _remove.Clear();
             foreach (KeyValuePair<int, Track> pair in _tracks)
             {
-                if (now - pair.Value.lastPush > removeAfterSeconds)
+                Track track = pair.Value;
+                if (now - track.lastPush > removeAfterSeconds)
                     _remove.Add(pair.Key);
+                else if (interpolationDelay <= 0f)
+                    PresentLive(track, now);
                 else
-                    Present(pair.Value);
+                    Present(track);
             }
             for (int i = 0; i < _remove.Count; i++)
                 Despawn(_remove[i]);
@@ -219,19 +237,85 @@ namespace LetsPiu.Character
         void Accept(VenuePlayerSnapshot snapshot)
         {
             Track track = GetOrCreate(snapshot.id);
-            // UWB 数据只用来摆位置，时间直接用本地收到的时刻，不对齐服务器时钟
-            double arrival = Time.timeAsDouble;
+            // 优先用快照时间（绕路拐点会略早于终点），否则用本地到达时刻
+            double arrival = snapshot.time > 1d ? snapshot.time : Time.timeAsDouble;
+            double wallNow = Time.timeAsDouble;
             if (track.lastArrival > 0d)
             {
-                float gap = (float)(arrival - track.lastArrival);
+                float gap = (float)(wallNow - track.lastArrival);
                 ArrivalCount++;
                 SumArrivalGapSec += gap;
                 if (gap > MaxArrivalGapSec)
                     MaxArrivalGapSec = gap;
             }
-            track.lastArrival = arrival;
-            track.lastPush = arrival;
+            track.lastArrival = wallNow;
+            track.lastPush = wallNow;
             track.view.SetIdentity(snapshot.name, snapshot.team);
+
+            if (snapshot.deviceTimeMs > 0 &&
+                track.lastDeviceTimeMs > 0 &&
+                snapshot.deviceTimeMs < track.lastDeviceTimeMs &&
+                interpolationDelay > 0f)
+            {
+                RecordLatency(snapshot, track.hasLastWorld ? track.lastWorld : default);
+                return;
+            }
+
+            if (snapshot.deviceTimeMs > 0 && interpolationDelay > 0f)
+                track.lastDeviceTimeMs = snapshot.deviceTimeMs;
+
+            // 直播即时：丢弃更旧 deviceTime；收到就立刻贴点
+            if (interpolationDelay <= 0f)
+            {
+                if (snapshot.deviceTimeMs > 0 &&
+                    track.lastDeviceTimeMs > 0 &&
+                    snapshot.deviceTimeMs < track.lastDeviceTimeMs)
+                {
+                    RecordLatency(snapshot, track.hasLastWorld ? track.lastWorld : default);
+                    return;
+                }
+
+                if (snapshot.deviceTimeMs > 0)
+                    track.lastDeviceTimeMs = snapshot.deviceTimeMs;
+
+                Vector3 world = ToWorld(new Vector3(snapshot.x, snapshot.y, snapshot.z));
+                if (snapToGround)
+                    world = SnapGround(world, track.view.transform);
+                if (track.samples.Count > 0)
+                {
+                    Vector3 jump = world - track.samples[track.samples.Count - 1].pos;
+                    jump.y = 0f;
+                    float dist = jump.magnitude;
+                    if (dist > DataJumpM)
+                        DataJumps++;
+                    if (dist > MaxDataJumpM)
+                        MaxDataJumpM = dist;
+                }
+
+                var sample = new Sample
+                {
+                    time = arrival,
+                    pos = world,
+                    hp = snapshot.hp,
+                    maxHp = snapshot.maxHp,
+                    team = snapshot.team,
+                    name = snapshot.name,
+                    firing = snapshot.firing
+                };
+                track.samples.Clear();
+                track.samples.Add(sample);
+                track.presentedTime = arrival;
+                track.started = true;
+                track.venueVel = new Vector3(snapshot.velX, snapshot.velY, snapshot.velZ);
+                track.targetWorld = world;
+                track.hasTarget = true;
+                track.displayWorld = world;
+                track.smoothVel = Vector3.zero;
+                ApplyLivePose(track, world, snapshot.hp, snapshot.maxHp);
+                RecordLatency(snapshot, world);
+                return;
+            }
+
             AddSample(track, new Sample
             {
                 time = arrival,
@@ -242,6 +326,58 @@ namespace LetsPiu.Character
                 name = snapshot.name,
                 firing = snapshot.firing
             });
+            RecordLatency(snapshot, track.samples.Count > 0 ? track.samples[track.samples.Count - 1].pos : default);
+        }
+
+        void PresentLive(Track track, double now)
+        {
+            _ = now;
+            // Accept 已按网页方式瞬时贴点；这里只做保底刷新（例如地面吸附变化）
+            if (!track.hasTarget || track.view == null)
+                return;
+
+            Vector3 world = track.targetWorld;
+            if (snapToGround)
+                world = SnapGround(world, track.view.transform);
+            track.displayWorld = world;
+            track.smoothVel = Vector3.zero;
+
+            int hp = track.samples.Count > 0 ? track.samples[0].hp : 100;
+            int maxHp = track.samples.Count > 0 ? track.samples[0].maxHp : 100;
+            ApplyLivePose(track, world, hp, maxHp);
+        }
+
+        void ApplyLivePose(Track track, Vector3 world, int hp, int maxHp)
+        {
+            Quaternion rot = FacingLatest(track, world);
+            if (ScoreCardCombatState.TryGet(track.view.Id, out var combat))
+            {
+                hp = combat.hp;
+                maxHp = combat.maxHp;
+            }
+
+            track.view.Show(world, rot, hp, maxHp);
+            RecordStep(track, world);
+            Presented?.Invoke(track.view.Id, world);
+        }
+
+        void RecordLatency(VenuePlayerSnapshot snapshot, Vector3 world)
+        {
+            if (snapshot == null || snapshot.latencyNetTicks <= 0)
+                return;
+            long showTicks = UwbLatencyProbe.NowTicks();
+            long dequeue = snapshot.latencyDequeueTicks > 0
+                ? snapshot.latencyDequeueTicks
+                : showTicks;
+            UwbLatencyProbe.RecordPipeline(
+                snapshot.id,
+                snapshot.uid,
+                snapshot.latencyNetTicks,
+                dequeue,
+                showTicks,
+                snapshot.deviceTimeMs,
+                new Vector3(snapshot.x, snapshot.y, snapshot.z),
+                snapshot.pendingAtDequeue);
         }
 
         Track GetOrCreate(int id)
@@ -257,6 +393,8 @@ namespace LetsPiu.Character
             Renderer tint = modelPrefab == null ? go.GetComponentInChildren<Renderer>() : null;
             view.Bind(id, tint, gaitReferenceSpeed, statusHeight, worldUiScale);
             view.StatusVisible = showWorldStatus;
+            if (VenuePrematchLook.Active)
+                VenuePrematchLook.ApplyTo(view);
 
             track = new Track { view = view };
             _tracks.Add(id, track);
@@ -306,15 +444,23 @@ namespace LetsPiu.Character
             else
                 list.Add(sample);
 
-            // 缓冲要比回放延迟长，否则回放时间落到最旧的点之前，玩家会被钉在最旧点上走一截停一截
-            double keep = sample.time - Math.Max(1d, interpolationDelay + 0.5d);
+            // 缓冲要比回放延迟长，否则回放时间落到最旧的点之前，玩家会被钉在最旧点上走一截停一截；
+            // 断档后回放时间会落后于 now-delay，未播放的点不能裁
+            double keep = sample.time - Math.Max(1d, interpolationDelay + 0.75d);
+            if (track.started)
+                keep = Math.Min(keep, track.presentedTime - 0.1d);
             int drop = 0;
             while (drop < list.Count - 2 && list[drop + 1].time < keep)
                 drop++;
             if (drop > 0)
                 list.RemoveRange(0, drop);
-            if (list.Count > 32)
-                list.RemoveRange(0, list.Count - 32);
+            // 2s 延迟 + 拐点采样需要更长队列，32 会裁掉历史导致卡顿后瞬移
+            int maxSamples = Mathf.Clamp(
+                Mathf.CeilToInt((interpolationDelay + (float)Uwb.UwbPlayback.MaxRenderLagSec + 1.5f) * 60f),
+                64,
+                512);
+            if (list.Count > maxSamples)
+                list.RemoveRange(0, list.Count - maxSamples);
         }
 
         void Present(Track track)
@@ -328,6 +474,14 @@ namespace LetsPiu.Character
             double renderTime = samples.Count == 1
                 ? samples[0].time
                 : Time.timeAsDouble - Math.Max(0d, interpolationDelay);
+            // 源断档超过缓冲时人会停在最后一点；新数据到了不直接跳到 now-delay，而是从停下处按 CatchUpRate 倍速追回，
+            // 落后超过 MaxRenderLagSec 才放弃追赶直接对齐
+            if (track.started && samples.Count > 1)
+            {
+                double behind = renderTime - track.presentedTime;
+                if (behind > 0d && behind < Uwb.UwbPlayback.MaxRenderLagSec)
+                    renderTime = Math.Min(renderTime, track.presentedTime + Time.deltaTime * Uwb.UwbPlayback.CatchUpRate);
+            }
             if (renderTime > samples[last].time)
             {
                 renderTime = samples[last].time;
@@ -346,9 +500,14 @@ namespace LetsPiu.Character
                 renderTime = track.presentedTime;
             }
 
+            // 直接跟轨迹回放点：不再限速 SmoothDamp（限速会在目标超前后额外拖出数秒）
             Vector3 world = Evaluate(samples, renderTime);
             if (snapToGround)
                 world = SnapGround(world, track.view.transform);
+            track.displayWorld = world;
+            track.hasTarget = true;
+            track.smoothVel = Vector3.zero;
+
             Quaternion rot = Facing(track, samples, renderTime, world);
 
             Sample newest = samples[last];
@@ -363,6 +522,7 @@ namespace LetsPiu.Character
 
             track.view.Show(world, rot, hp, maxHp);
             RecordStep(track, world);
+            Presented?.Invoke(track.view.Id, world);
 
             if (!track.started)
                 track.presentedTime = renderTime - 0.0001d;
@@ -433,7 +593,17 @@ namespace LetsPiu.Character
         {
             // 没有服务器朝向。看这一小段水平位移；太短就保持上次，免得定位抖动把人转圈。
             Vector3 from = Evaluate(samples, renderTime - FaceWindow);
-            Vector3 flat = worldPos - from;
+            return FinishFacing(track, worldPos - from);
+        }
+
+        Quaternion FacingLatest(Track track, Vector3 worldPos)
+        {
+            Vector3 flat = track.hasLastWorld ? worldPos - track.lastWorld : Vector3.zero;
+            return FinishFacing(track, flat);
+        }
+
+        Quaternion FinishFacing(Track track, Vector3 flat)
+        {
             flat.y = 0f;
             if (flat.sqrMagnitude >= FaceMinDistance * FaceMinDistance)
             {
@@ -502,6 +672,42 @@ namespace LetsPiu.Character
         public void ClearAllPlayers()
         {
             DespawnAll();
+        }
+
+        /// <summary>
+        /// 定位包因过期被丢弃时仍刷新存活时间，避免人从场上消失。
+        /// </summary>
+        public void KeepAlive(int id)
+        {
+            if (!_tracks.TryGetValue(id, out Track track))
+                return;
+            double now = Time.timeAsDouble;
+            track.lastPush = now;
+            track.lastArrival = now;
+        }
+
+        /// <summary>
+        /// 把场上玩家的插值样本与当前显示一并平移（世界坐标）。改偏移量时用，避免清场重连。
+        /// </summary>
+        public void TranslateAllWorld(Vector3 worldDelta)
+        {
+            if (worldDelta.sqrMagnitude < 1e-12f)
+                return;
+            foreach (Track track in _tracks.Values)
+            {
+                List<Sample> samples = track.samples;
+                for (int i = 0; i < samples.Count; i++)
+                {
+                    Sample s = samples[i];
+                    s.pos += worldDelta;
+                    samples[i] = s;
+                }
+
+                if (track.hasLastWorld)
+                    track.lastWorld += worldDelta;
+                if (track.view != null)
+                    track.view.transform.position += worldDelta;
+            }
         }
 
         void DespawnAll()

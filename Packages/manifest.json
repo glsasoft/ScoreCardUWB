@@ -1,8 +1,8 @@
 {
   "dependencies": {
-    "com.coplaydev.unity-mcp": "file:com.coplaydev.unity-mcp",
     "com.code-philosophy.hybridclr": "https://github.com/focus-creative-games/hybridclr_unity.git/",
     "com.coffee.softmask-for-ugui": "https://github.com/mob-sakai/SoftMaskForUGUI.git?path=Packages/src",
+    "com.coplaydev.unity-mcp": "file:com.coplaydev.unity-mcp",
     "com.jasonma.lwgui": "https://github.com/JasonMa0012/LWGUI.git",
     "com.mischief.markdownviewer": "https://github.com/gwaredd/UnityMarkdownViewer.git",
     "com.tuyoogame.yooasset": "2.3.6",
@@ -21,6 +21,8 @@
     "com.unity.test-framework": "1.1.33",
     "com.unity.textmeshpro": "3.0.9",
     "com.unity.timeline": "1.7.6",
+    "com.unity.toolchain.macos-x86_64-linux-x86_64": "2.0.11",
+    "com.unity.toolchain.win-x86_64-linux-x86_64": "2.0.11",
     "com.unity.ugui": "1.0.0",
     "com.unity.visualeffectgraph": "14.0.11",
     "com.unity.visualscripting": "1.9.4",

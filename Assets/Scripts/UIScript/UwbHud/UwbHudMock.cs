@@ -46,7 +46,11 @@ namespace LetsPiu.UI
             UwbHudData.BlueScore = blueScore;
             UwbHudData.RedEliminated = redOut;
             UwbHudData.BlueEliminated = blueOut;
-            UwbHudData.RemainSeconds = Mathf.Max(0f, MatchSeconds - elapsed);
+            UwbHudData.MatchDurationSeconds = MatchSeconds;
+            if (UwbHudData.IsPreMatchWait)
+                UwbHudData.RemainSeconds = MatchSeconds;
+            else
+                UwbHudData.RemainSeconds = Mathf.Max(0f, MatchSeconds - elapsed);
         }
     }
 }

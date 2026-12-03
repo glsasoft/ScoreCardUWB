@@ -51,6 +51,12 @@ namespace LetsPiu.Graphics
         static readonly int HitFlashIntensity = Shader.PropertyToID("_HitFlashIntensity");
         static readonly int HitFlashPower = Shader.PropertyToID("_HitFlashPower");
 
+        // 赛前灰模 + 队色边缘光（NiloToon PerCharEffect）
+        static readonly int PerCharEffectDesaturate = Shader.PropertyToID("_PerCharEffectDesaturatePercentage");
+        static readonly int PerCharEffectRimColor = Shader.PropertyToID("_PerCharEffectRimColor");
+        static readonly int PerCharEffectRimSharpness = Shader.PropertyToID("_PerCharEffectRimSharpnessPower");
+        static readonly Color PrematchRimOff = new Color(0f, 0f, 0f, 1f);
+
         [Header("角色根节点（留空则用自己）")]
         public Transform modelRoot;
 
@@ -398,6 +404,36 @@ namespace LetsPiu.Graphics
                 mat.SetFloat(HitFlashIntensity, hitFlashIntensity);
                 mat.SetFloat(HitFlashPower, hitFlashPower);
                 mat.SetColor(HitFlashColor, hitFlashColor);
+            }
+        }
+
+        /// <summary>
+        /// 赛前观战：整体去色成灰模，并加队色边缘光（用 _PerCharEffectRim*，不是材质面板上的皮肤菲涅尔）。
+        /// </summary>
+        public void SetPrematchTeamLook(bool enabled, Color rimColor, float desaturate = 0.9f, float rimSharpness = 3.5f)
+        {
+            if (!MaterialPreviewState.Active)
+                return;
+
+            if (allMaterials.Count == 0)
+                RefreshMaterialList();
+
+            Color rim = enabled ? rimColor : PrematchRimOff;
+            float desat = enabled ? Mathf.Clamp01(desaturate) : 0f;
+            float sharp = enabled ? rimSharpness : 4f;
+
+            for (int i = 0; i < allMaterials.Count; i++)
+            {
+                Material mat = allMaterials[i];
+                if (mat == null || IsMaterialAsset(mat))
+                    continue;
+
+                if (mat.HasProperty(PerCharEffectDesaturate))
+                    mat.SetFloat(PerCharEffectDesaturate, desat);
+                if (mat.HasProperty(PerCharEffectRimColor))
+                    mat.SetColor(PerCharEffectRimColor, rim);
+                if (mat.HasProperty(PerCharEffectRimSharpness))
+                    mat.SetFloat(PerCharEffectRimSharpness, sharp);
             }
         }
 

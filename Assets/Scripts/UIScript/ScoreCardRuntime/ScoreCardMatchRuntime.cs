@@ -353,6 +353,17 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 return;
 
             int durationMin = match.matchDuration > 0 ? match.matchDuration : match.time;
+            if (durationMin > 0)
+                UwbHudData.MatchDurationSeconds = durationMin * 60f;
+
+            // 赛前只展示总时长，不开倒计时
+            if (UwbHudData.IsPreMatchWait)
+            {
+                if (durationMin > 0)
+                    UwbHudData.RemainSeconds = UwbHudData.MatchDurationSeconds;
+                return;
+            }
+
             if (durationMin <= 0 || match.startTime <= 0)
                 return;
 

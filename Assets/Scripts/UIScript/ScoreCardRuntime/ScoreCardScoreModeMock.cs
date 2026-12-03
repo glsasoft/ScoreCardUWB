@@ -19,6 +19,8 @@ namespace LetsPiu.UI.ScoreCardRuntime
         const float HomeRadiusM = 2.2f;
         const float HomeTimeoutSec = 25f;
         const float ReviveCdSec = 8f;
+        /// <summary>每场正式开打前的赛前等待秒数（叠层 UI + 地图标注）。</summary>
+        const float PreMatchWaitSec = 15f;
         const int MatchDurationMin = 5;
         const int MaxHp = 100;
         const string HeadImgUrl =
@@ -217,7 +219,6 @@ namespace LetsPiu.UI.ScoreCardRuntime
             UwbMockBattleHooks.ResetAllToTeamSpawns?.Invoke();
             await UniTask.Delay(150, cancellationToken: ct);
 
-            _matchStartMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             _redScore = 0;
             _blueScore = 0;
             _blood.Clear();
@@ -232,6 +233,18 @@ namespace LetsPiu.UI.ScoreCardRuntime
             for (int i = 0; i < _blue.Count; i++)
                 _blood[_blue[i]] = MaxHp;
 
+            // 赛前等待：走独立面板（与真实 S1～S2 投屏一致）
+            UwbHudData.RedScore = 0;
+            UwbHudData.BlueScore = 0;
+            UwbHudData.RedEliminated = 0;
+            UwbHudData.BlueEliminated = 0;
+            UwbHudData.MatchDurationSeconds = MatchDurationMin * 60f;
+            UwbHudData.RemainSeconds = UwbHudData.MatchDurationSeconds;
+            Fire(ScoreCardMockMqtt.BuildPage(ScoreCardSubCode.S1, "{}", withServerTimestamp: true));
+            Debug.Log($"[{LogTag}] pre-match wait {PreMatchWaitSec:0}s roster={roster}");
+            await UniTask.Delay(System.TimeSpan.FromSeconds(PreMatchWaitSec), cancellationToken: ct);
+
+            _matchStartMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             Fire(ScoreCardMockMqtt.BuildPage(ScoreCardSubCode.S4, BuildBaseData(aliveAll: true), withServerTimestamp: true));
             Debug.Log(
                 $"[{LogTag}] match begin {MatchDurationMin}min roster={roster} " +

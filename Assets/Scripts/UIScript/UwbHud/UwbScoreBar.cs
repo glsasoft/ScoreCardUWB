@@ -59,7 +59,9 @@ namespace LetsPiu.UI
             m_BlueNormal = Find("VFX_FightingScreen_Plater_Blue_Normal02");
             m_BlueHigh = Find("VFX_FightingScreen_Plater_Blue_High02");
 
-            m_PanelCanvas = GetComponentInParent<Canvas>();
+            EnsureRootCanvas();
+            ResolveCanvases();
+            ApplyCanvasOrder(force: true);
 
             // 比分条整体缩放后，UIParticle 的粒子尺寸会被父节点缩放重复乘一次（实测变成缩放比例的平方），
             // 这里除回去，特效才能和缩放后的进度条等宽。
@@ -79,6 +81,19 @@ namespace LetsPiu.UI
 
             m_LogScreen = new Vector2Int(Screen.width, Screen.height);
             LogScaleState("Awake");
+        }
+
+        void OnEnable()
+        {
+            EnsureRootCanvas();
+            ApplyCanvasOrder(force: true);
+        }
+
+        /// <summary>顶栏显隐/移入后强制重算特效 Canvas 层级。</summary>
+        public void RefreshSorting()
+        {
+            EnsureRootCanvas();
+            ApplyCanvasOrder(force: true);
         }
 
         // 排查 4K 下比分条特效异常：记录各时刻的分辨率、画布缩放、特效缩放
@@ -117,7 +132,7 @@ namespace LetsPiu.UI
 
         void LateUpdate()
         {
-            ApplyCanvasOrder();
+            ApplyCanvasOrder(force: false);
 
             m_LogTimer += Time.unscaledDeltaTime;
             if (!m_LogDelayed && m_LogTimer > 3f)
@@ -132,26 +147,118 @@ namespace LetsPiu.UI
             }
         }
 
-        // 层级自下而上：红蓝常态/高亮特效 → 进度条 Canvas → 顶部 Canvas → 分割线 → 升级特效。
-        // 以面板 Canvas 的 sortingOrder 为基准，面板层级变化后重排一次。
-        void ApplyCanvasOrder()
+        // 层级自下而上：TopBarRoot → 红蓝常态/高亮 → 进度条 → 顶部文字 → 分割线/升级。
+        // 必须整体高于面板 Frame（同画布下的 TopBand/Bezel）。
+        void ApplyCanvasOrder(bool force)
         {
-            if (m_PanelCanvas == null || m_PanelCanvas.sortingOrder == m_AppliedPanelOrder)
+            EnsureRootCanvas();
+            ResolveCanvases();
+            if (m_PanelCanvas == null)
+                return;
+
+            bool buried = m_FillCanvas != null && m_FillCanvas.overrideSorting
+                          && m_FillCanvas.sortingOrder <= m_PanelCanvas.sortingOrder;
+            if (m_RootCanvas != null && m_RootCanvas.overrideSorting
+                && m_RootCanvas.sortingOrder <= m_PanelCanvas.sortingOrder)
+                buried = true;
+
+            if (!force && !buried && m_PanelCanvas.sortingOrder == m_AppliedPanelOrder)
                 return;
 
             m_AppliedPanelOrder = m_PanelCanvas.sortingOrder;
-            int baseOrder = m_AppliedPanelOrder + 10;
+            int baseOrder = m_AppliedPanelOrder + 20;
+
+            if (m_RootCanvas != null)
+            {
+                m_RootCanvas.overrideSorting = true;
+                m_RootCanvas.sortingOrder = baseOrder;
+            }
+
             var renderers = new List<Renderer>();
             int o1 = EffectUtility.SetEffectOrder(m_RedNormal, baseOrder, renderers);
             int o2 = EffectUtility.SetEffectOrder(m_RedHigh, baseOrder, renderers);
             int o3 = EffectUtility.SetEffectOrder(m_BlueNormal, baseOrder, renderers);
             int o4 = EffectUtility.SetEffectOrder(m_BlueHigh, baseOrder, renderers);
             baseOrder = Mathf.Max(Mathf.Max(o1, o2), Mathf.Max(o3, o4));
-            if (m_FillCanvas != null) m_FillCanvas.sortingOrder = ++baseOrder;
-            if (topCanvas != null) topCanvas.sortingOrder = ++baseOrder;
+            if (m_FillCanvas != null)
+            {
+                m_FillCanvas.overrideSorting = true;
+                m_FillCanvas.sortingOrder = ++baseOrder;
+            }
+
+            if (topCanvas != null)
+            {
+                topCanvas.overrideSorting = true;
+                topCanvas.sortingOrder = ++baseOrder;
+            }
+
             baseOrder = EffectUtility.SetEffectOrder(m_Split, baseOrder, renderers);
             EffectUtility.SetEffectOrder(m_RedLvUp, baseOrder, renderers);
             EffectUtility.SetEffectOrder(m_BlueLvUp, baseOrder, renderers);
+
+            // 保证整棵顶栏在 Frame 之后，避免同层兄弟顺序把特效压住
+            if (transform.parent != null && transform.parent.name == "UwbHudTopBarRoot")
+                transform.parent.SetAsLastSibling();
+        }
+
+        Canvas m_RootCanvas;
+
+        void EnsureRootCanvas()
+        {
+            if (transform.parent == null || transform.parent.name != "UwbHudTopBarRoot")
+            {
+                m_RootCanvas = null;
+                return;
+            }
+
+            Transform root = transform.parent;
+            m_RootCanvas = root.GetComponent<Canvas>();
+            if (m_RootCanvas == null)
+                m_RootCanvas = root.gameObject.AddComponent<Canvas>();
+            if (root.GetComponent<UnityEngine.UI.GraphicRaycaster>() == null)
+                root.gameObject.AddComponent<UnityEngine.UI.GraphicRaycaster>();
+            m_RootCanvas.overrideSorting = true;
+        }
+
+        void ResolveCanvases()
+        {
+            if (topCanvas == null && transform.parent != null)
+            {
+                Transform top = transform.parent.Find("TopBar");
+                if (top != null)
+                    topCanvas = top.GetComponent<Canvas>();
+            }
+
+            // 基准必须是 HUD 面板自己的 Canvas（UIModule 会给它 overrideSorting，例如 ord=100）。
+            // 不能跳过 override 去找更外层 root（ord=0），否则顶栏会被抬到 20 反而压在 Frame(100) 下面。
+            Canvas panel = null;
+            Transform t = transform.parent;
+            while (t != null)
+            {
+                Canvas c = t.GetComponent<Canvas>();
+                if (c != null)
+                {
+                    string n = t.name;
+                    bool isLocalOverlay = n == "FillBg" || n == "TopBar" || n == "UwbHudTopBarRoot"
+                                          || n == "UwbScoreBar";
+                    if (!isLocalOverlay)
+                    {
+                        panel = c;
+                        break;
+                    }
+                }
+
+                t = t.parent;
+            }
+
+            if (panel == null)
+            {
+                Canvas any = GetComponentInParent<Canvas>();
+                if (any != null)
+                    panel = any.rootCanvas;
+            }
+
+            m_PanelCanvas = panel;
         }
 
         public void Apply(int redScore, int blueScore)
