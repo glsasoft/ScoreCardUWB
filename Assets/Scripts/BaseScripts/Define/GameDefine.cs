@@ -1640,6 +1640,10 @@ namespace LetsPiu.Define
         /// <summary>
         /// Unity比分牌+音乐盒子
         /// </summary>
-        UnityScoreCard = 2
+        UnityScoreCard = 2,
+        /// <summary>
+        /// UWB比分牌（注册接口 type=5，区别于 ScoreCardUnity 的 4 连屏比分牌 type=4）
+        /// </summary>
+        UwbScoreCard = 5
     }
 }

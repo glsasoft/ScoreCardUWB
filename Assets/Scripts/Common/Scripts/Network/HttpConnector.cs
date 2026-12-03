@@ -695,7 +695,7 @@ public class HttpConnector : SingletonComponent<HttpConnector>
     /// 接口地址：Constants.HTTP_REGISTER_5S_DEVICE_URL
     /// </summary>
     /// <param name="code">设备编号(目前为时间戳,格式:yyyyMMddHHmmss)</param>
-    /// <param name="type">设备类型 4代表比分牌</param>
+    /// <param name="type">设备类型 5代表UWB比分牌，4代表4连屏比分牌（ScoreCardUnity）</param>
     /// <returns></returns>
     public async UniTask<HttpJsonResponse<DeviceInfo5S>> RegisterDeviceAsync(string code, DeviceType5S type)
     {
