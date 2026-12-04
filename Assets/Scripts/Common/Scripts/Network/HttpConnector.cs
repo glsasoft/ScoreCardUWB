@@ -1034,20 +1034,23 @@ public class HttpConnector : SingletonComponent<HttpConnector>
         if (!resp.success)
         {
             Debug.LogError(GameDataManager.Colorize("[Response] GET 接口请求失败 url=" + url + " error=" + resp.error, GameDataManager.ColLogResponseErr));
-            return new HttpJsonResponse<T> { success = false, msg = resp.error + "" };
+            var reason = "HTTP " + resp.responseCode + (resp.error != null ? " " + resp.error.Message : "");
+            if (!string.IsNullOrEmpty(resp.result))
+                reason += "，服务器返回：" + resp.result;
+            return new HttpJsonResponse<T> { success = false, msg = reason };
         }
 
         try
         {
             LongLogger.Log(GameDataManager.Colorize("[Response] HttpConnector SendHttpGetRawJson: resp.result=" + resp.result, GameDataManager.ColLogResponseOk));
             var jsonResp = JsonHelper.DeserializeObject<T>(resp.result);
-            return new HttpJsonResponse<T> { success = true, data = jsonResp };
+            return new HttpJsonResponse<T> { success = true, data = jsonResp, msg = resp.result };
         }
         catch (Exception e)
         {
             Debug.LogError(e);
             Debug.LogError(GameDataManager.Colorize("[Response] HttpConnector SendHttpGetRawJson: 解析异常:" + e.Message, GameDataManager.ColLogResponseErr));
-            return new HttpJsonResponse<T> { success = false, msg = e.Message };
+            return new HttpJsonResponse<T> { success = false, msg = "服务器返回的内容无法解析：" + resp.result };
         }
     }
 }

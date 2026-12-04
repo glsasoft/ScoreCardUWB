@@ -137,6 +137,8 @@ namespace Common.Utils
             {
                 var errMsg = "[Response] Get " + url + " 网络请求异常：error=" + request.error + " result=" + request.result;
                 Debug.LogError(Colorize(errMsg, LogColor.ResponseErr));
+                resp.error = new Exception(request.error);
+                resp.result = request.downloadHandler?.text;
             }
 
             request.Dispose();

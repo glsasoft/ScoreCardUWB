@@ -63,6 +63,9 @@ namespace LetsPiu.UI.UIScript.LoginScripts.Logic
         public override void OnOpen(object[] args)
         {
             base.OnOpen(args);
+            // 登录场景里 UI 默认由主相机渲染，会被主相机上的雾盖住；
+            // 改由 UICamera（叠加相机，雾不处理叠加相机）渲染，不动雾本身
+            UwbGameHudPanel.EnsureUiCamera();
             _registerSuccessNotified = false;
             if (args != null && args.Length > 0 && args[0] is Action handler)
             {
@@ -225,6 +228,14 @@ namespace LetsPiu.UI.UIScript.LoginScripts.Logic
             // StartLocalServer();
         }
         
+        static string FormatErrorReason(string msg)
+        {
+            if (string.IsNullOrWhiteSpace(msg))
+                return "未知错误（无法连接服务器或服务器没有返回内容）";
+            const int maxLength = 300;
+            return msg.Length > maxLength ? msg.Substring(0, maxLength) + "…" : msg;
+        }
+
         private async UniTask Register5SDevice()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -255,7 +266,7 @@ namespace LetsPiu.UI.UIScript.LoginScripts.Logic
             catch (Exception e)
             {
                 Debug.LogError("RegisterDevicePanel 自动注册请求异常: " + e);
-                DialogManager.OpenAlertDialog("温馨提示", "设备注册失败，网络请求异常：" + e.Message, "确定");
+                DialogManager.OpenAlertDialog("设备注册失败", "错误原因：网络请求异常，" + e.Message, "确定");
                 _isRegistering = false;
                 return;
             }
@@ -265,14 +276,15 @@ namespace LetsPiu.UI.UIScript.LoginScripts.Logic
             if (!resp.success || resp.data == null)
             {
                 Debug.LogError("RegisterDevicePanel 注册5S设备失败: " + resp.msg + " resp.data==null?" + (resp.data == null));
-                DialogManager.OpenAlertDialog("温馨提示", "设备注册失败，请检查网络后重试！错误原因:" + resp.msg, "确定");
+                DialogManager.OpenAlertDialog("设备注册失败", "错误原因：" + FormatErrorReason(resp.msg), "确定");
                 _isRegistering = false;
                 return;
             }
             if (!resp.data.IsValid())
             {
                 Debug.LogError("RegisterDevicePanel 注册5S设备返回的数据无效: " + resp.data.GetInvalidDataInfo());
-                DialogManager.OpenAlertDialog("温馨提示", "设备注册失败，返回的数据无效:" + resp.data.GetInvalidDataInfo(), "确定");
+                DialogManager.OpenAlertDialog("设备注册失败",
+                    "服务器返回的设备数据无效：" + resp.data.GetInvalidDataInfo() + "\n服务器返回：" + FormatErrorReason(resp.msg), "确定");
                 _isRegistering = false;
                 return;
             }

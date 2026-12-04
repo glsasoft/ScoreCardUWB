@@ -1,0 +1,1419 @@
+================================================================================
+                 Windows 远程管理配置指南（RDP + SSH + 程序自启）
+              目标机器: ITX-GAME-10H  10.126.126.3（EasyTier 虚拟网）
+              操作端  : Mac mini（Windows App 11.4.5）
+              ssh登录用户名:rdpuser
+              ssh登录密码:Wogemu2022
+              创建时间: 2026-12-04
+              最后更新: 2026-12-04
+================================================================================
+
+【当前已完成的部署状态】
+  ✅ RDP 远程桌面      3389 已开放，可用（账户用 Administrator）
+  ✅ OpenSSH Server    22 已安装（v9.5.0.0），rdpuser 可登录
+  ✅ 账户分工          RDP 用 Administrator / SSH 用 rdpuser
+  ✅ ScoreCardUWB      固定目录 C:\ScoreCardUWB
+  ✅ 开机自启          仅 Administrator 登录时启动（4.4 修正后）
+  ⬜ 待验证            重启后自动登录 + 程序自动启动
+
+【本文件结构（按需查阅）】
+  第一章  RDP 远程桌面配置        → 1.1 环境检查 ~ 1.6 安全建议
+  第二章  SSH（OpenSSH）配置      → 2.1 检查 ~ 2.10 一键脚本
+  第三章  Mac↔Windows 文件传输    → 3.1 文件夹重定向 ~ 3.6 方案对比
+  第四章  程序固定目录 + 开机自启  → 4.1 启动位置选择 ★ / 4.4 改成仅 Administrator ★
+  附录    参考信息、命令速查
+
+  ★ 最常查的两节：
+     4.1  三种启动位置的区别（ProgramData / Administrator / rdpuser）
+     4.4  已设成"所有用户"了，如何改成"仅 Administrator"
+
+【使用说明】
+  1. Windows 命令分两类：
+       · PowerShell 命令 → 管理员 PowerShell 中执行
+       · cmd 命令（move/dir/taskkill 等）→ cmd 或 PowerShell 均可
+  2. 标注"⚠️"的是踩过的坑，务必先读
+  3. 章节内有"期望结果"的，对照检查，不符合就先解决再往下走
+  4. 重要前提：Mac 上使用 RDP/SSH 前先退出 iKuuuVPN
+     （全隧道会劫持流量，造成"假连接"）
+
+
+================================================================================
+  第一章  RDP 远程桌面配置
+================================================================================
+
+--------------------------------------------------------------------------------
+  1.1 环境检查（6 条命令）
+--------------------------------------------------------------------------------
+
+# ① 查看系统版本 —— 必须是专业版/企业版，家庭版不支持 RDP 服务端
+systeminfo | findstr /C:"OS Name" /C:"OS Version"
+
+  期望结果：
+     OS 名称: Microsoft Windows 11 专业版      ← 含 "专业版" 或 "Pro"
+     OS 名称: Microsoft Windows 11 企业版      ← 含 "企业版" 或 "Enterprise"
+  异常：
+     显示 "家庭中文版" / "Home" → 家庭版无法做 RDP 服务端！
+     只能：升级专业版，或改用 ToDesk / 向日葵 / UU远程
+
+
+# ② 查看远程桌面服务状态
+Get-Service TermService | Select Name,Status,StartType
+
+  期望结果：
+     Name        Status    StartType
+     ----        ------    ---------
+     TermService Running   Automatic
+  异常：
+     Status = Stopped → 执行 1.4 的修复命令
+
+
+# ③ 查看 3389 端口是否真的在监听（最关键的一条）
+netstat -ano | findstr :3389
+
+  期望结果（必须出现 LISTENING）：
+     TCP    0.0.0.0:3389     0.0.0.0:0     LISTENING     1234
+     TCP    [::]:3389        [::]:0        LISTENING     1234
+  异常：
+     没有任何输出 → 远程桌面服务没启动，3389 无人监听，这就是连不上的根因
+     只有 127.0.0.1:3389 → 只允许本机，需要改注册表监听所有网卡
+
+
+# ④ 查看远程桌面是否被策略禁止
+Get-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections
+
+  期望结果：
+     fDenyTSConnections : 0        ← 0 = 允许远程连接
+  异常：
+     fDenyTSConnections : 1        ← 1 = 被禁止，执行 1.4 修复
+
+
+# ⑤ 查看防火墙"远程桌面"规则是否启用
+Get-NetFirewallRule -DisplayGroup "远程桌面" | Select DisplayName,Enabled
+
+  期望结果：
+     所有规则的 Enabled 都应为 True
+  异常：
+     有 False → 执行 1.4 修复
+
+
+# ⑥ 补充：确认网络配置文件类型（公用网络会拦截）
+Get-NetConnectionProfile | Select Name,NetworkCategory
+
+  期望结果：
+     NetworkCategory : Private     ← 专用网络（家庭/工作）
+  异常：
+     NetworkCategory : Public      ← 公用网络，防火墙更严格
+     修复：Set-NetConnectionProfile -InterfaceAlias "以太网" -NetworkCategory Private
+
+
+--------------------------------------------------------------------------------
+  1.2 远程账户说明（重要，先读）
+--------------------------------------------------------------------------------
+
+【当前实际使用的账户方案】
+  本机已确定采用如下分工，本章其余"创建 rdpuser"内容仅作备选参考：
+
+    用途             账户            说明
+    ----------------------------------------------------------------------
+    RDP 图形远程     Administrator   接管本地会话，能看到自启的程序
+    SSH 命令行       rdpuser         只跑命令、传文件，权限够用且隔离
+
+  ⚠️ 为什么 RDP 必须用 Administrator？
+     Windows 10/11 Pro 客户端只允许 1 个交互式会话。
+     · 用 Administrator 登录 → 接管本地会话，看到的就是开机自启的那个程序
+     · 用 rdpuser 登录 → 新建独立会话，看不到 Administrator 桌面上的程序，
+       容易误判"没启动"又开一个，造成双实例冲突
+
+  ⚠️ 为什么 SSH 建议用 rdpuser 而不是 Administrator？
+     最小权限原则：SSH 日常只跑命令/传文件，不需要 Administrator 会话。
+
+【账户创建的通用前提（如需要新建账户）】
+  ⚠️ 密码绝对不能为空！
+     空密码账户会被策略 LimitBlankPasswordUse 拒绝所有网络登录（RDP/SSH），
+     这是"开机自动进桌面"的机器最常踩的坑。
+  ⚠️ 密码建议：12 位以上，含大小写字母 + 数字 + 符号
+
+
+--------------------------------------------------------------------------------
+  1.3 创建 rdpuser（SSH 专用账户，备选）
+--------------------------------------------------------------------------------
+
+
+--------------------------------------------------------------------------
+  方案 A：PowerShell 命令（推荐，一行行复制执行）
+--------------------------------------------------------------------------
+
+# 1) 创建本地用户（会提示你输入密码，输入时不显示字符属正常）
+$pw = Read-Host "请输入密码" -AsSecureString
+New-LocalUser -Name "rdpuser" -Password $pw -FullName "远程桌面专用" -Description "RDP only" -PasswordNeverExpires
+
+# 2) 加入管理员组（满足你"拥有 Administrator 权限"的需求）
+Add-LocalGroupMember -Group "Administrators" -Member "rdpuser"
+
+# 3) 同时加入远程桌面用户组（双重授权，保险）
+Add-LocalGroupMember -Group "Remote Desktop Users" -Member "rdpuser"
+
+# 4) 验证创建结果
+Get-LocalUser rdpuser | Select Name,Enabled,PasswordLastSet,PasswordNeverExpires
+net localgroup Administrators
+net localgroup "Remote Desktop Users"
+
+  期望结果：
+     Enabled             : True
+     PasswordNeverExpires: True
+     Administrators 组列表里出现 rdpuser
+     Remote Desktop Users 组列表里出现 rdpuser
+
+
+--------------------------------------------------------------------------
+  方案 B：传统 net 命令（等效，兼容老系统）
+--------------------------------------------------------------------------
+
+# 1) 创建用户（把 "你的强密码" 替换成真实密码，保留双引号）
+net user rdpuser "你的强密码" /add /comment:"远程桌面专用" /expires:never
+
+# 2) 加入管理员组
+net localgroup Administrators rdpuser /add
+
+# 3) 加入远程桌面用户组
+net localgroup "Remote Desktop Users" rdpuser /add
+
+# 4) 验证
+net user rdpuser
+net localgroup Administrators
+net localgroup "Remote Desktop Users"
+
+
+--------------------------------------------------------------------------
+  方案 C：图形界面操作（不想用命令的话）
+--------------------------------------------------------------------------
+
+  1. 设置 → 账户 → 其他用户 → 添加账户
+  2. 选择"我没有这个人的登录信息" → "添加一个没有 Microsoft 账户的用户"
+  3. 输入用户名 rdpuser + 密码 → 下一步
+  4. 选中该用户 → 更改账户类型 → 管理员 → 确定
+  5. Win+R 输入 lusrmgr.msc → 组 → Remote Desktop Users → 添加 → 输入 rdpuser → 确定
+
+
+================================================================================
+  1.4 修复常见问题（仅在 1.1 检查不通过时执行）
+================================================================================
+
+# ① 开启远程桌面（对应 fDenyTSConnections = 1）
+Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -Value 0
+
+# ② 设置远程桌面服务开机自启并立即启动
+Set-Service TermService -StartupType Automatic
+Start-Service TermService
+
+# ③ 放行防火墙"远程桌面"规则组
+Enable-NetFirewallRule -DisplayGroup "远程桌面"
+
+# ④ 重新验证 3389 是否监听（必须看到 LISTENING 才算成功）
+netstat -ano | findstr :3389
+
+# ⑤ 如果是公用网络，切换为专用网络（把 "以太网" 换成实际网卡名）
+Get-NetConnectionProfile | Select Name,InterfaceAlias,NetworkCategory
+Set-NetConnectionProfile -InterfaceAlias "以太网" -NetworkCategory Private
+
+# ⑥ 允许空密码账户远程登录（不推荐，仅在万不得已时用）
+#    默认值就是 0（禁止空密码），一般不要改
+#    Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Lsa' -Name LimitBlankPasswordUse -Value 0
+
+
+================================================================================
+  1.5 从 Mac 连接
+================================================================================
+
+【前提】Mac 上必须先退出 iKuuuVPN！
+        否则 VPN 会劫持全部 IPv4 流量，导致"假连接"（连 1.2.3.4 都显示能连上）
+
+  Mac 上退出 VPN 的方法：
+    终端执行：osascript -e 'quit app "iKuuuVPN"'
+    或从屏幕右上角菜单栏图标退出
+
+
+【连接步骤】
+  1. 打开 Windows App（Mac 上的微软官方 RDP 客户端）
+  2. 右上角 ＋ → Add PC（添加电脑）
+  3. 填写：
+
+     PC name（电脑名称）：
+        10.126.126.3        ← EasyTier 虚拟 IP（推荐，稳定）
+
+     User account（用户账户）：
+        ITX-GAME-10H\Administrator   ← RDP 用 Administrator（推荐）
+        ITX-GAME-10H\rdpuser         ← 本地账户格式（不推荐用于 RDP）
+        .\Administrator              ← 另一种本地账户写法
+        MicrosoftAccount\邮箱@xx.com  ← 微软账户格式
+
+     Password（密码）：
+        对应账户的 Windows 密码
+
+  4. 保存 → 双击该连接
+
+
+【常见提示处理】
+  "无法验证此远程计算机的身份" / 证书警告
+     → 自签名证书的正常提示，点"继续"或"连接"即可
+
+  "你的凭据无法使用"
+     → 检查用户名格式（加 计算机名\ 前缀）
+     → 检查账户是否有密码（空密码必失败）
+     → 检查是否已加入 Remote Desktop Users 组
+
+  "由于网络错误，连接被中断"
+     → 多为 VPN 劫持或 MTU 问题，先关 iKuuuVPN 重试
+
+
+================================================================================
+  附：故障排查速查表
+================================================================================
+
+现象                          可能原因                        解决
+--------------------------------------------------------------------------------
+3389 显示 OPEN 但连不上        VPN 假接受连接                  关掉 iKuuuVPN
+连 1.2.3.4:3389 也"能连"      VPN 全隧道劫持                  关掉 iKuuuVPN
+3389 Connection refused        TermService 未运行              1.4 ①②
+3389 无 LISTENING              远程桌面未开启                  1.4 ①②
+"凭据无法使用"                 账户无密码 / 用户名格式错       设密码 + 加计算机名前缀
+"凭据无法使用"                 未加入 Remote Desktop Users     1.3 方案A 第3步
+远程桌面选项灰色/不存在        家庭版系统                      升级专业版或用第三方
+设置里开了但重启后失效         服务未设 Automatic              1.4 ②
+公用网络下连不上               防火墙更严格                    切专用网络（1.4 ⑤）
+
+
+================================================================================
+  1.6 安全建议
+================================================================================
+
+  1. 若这台机器只在局域网使用：
+       保持 3389 默认端口即可，风险较低。
+
+  2. 若需要从公网访问：
+       - 修改 RDP 端口（注册表 PortNumber）
+       - 配置防火墙仅允许指定来源 IP
+       - 启用账户锁定策略，防暴力破解
+       - 强烈建议改用 VPN 接入（如你已有的 EasyTier），不要直接暴露 3389
+       - 管理员账户 + 强密码是底线
+
+  3. 本机实际使用建议（已采纳）：
+       RDP 用 Administrator（必须，才能看到自启程序）
+       SSH 用 rdpuser（隔离，只跑命令）
+
+
+================================================================================
+================================================================================
+  第二章  SSH（OpenSSH Server）配置
+================================================================================
+
+【为什么用 SSH】
+  - 命令行远程管理，比 RDP 轻量（不占桌面会话）
+  - Mac 终端直接 ssh 登录，可传文件（scp/sftp）
+  - 适合跑命令、改配置、传文件，不需要图形界面
+  - 可以和 RDP 共存，互不影响
+
+【当前状态：已部署完成】
+  ✅ 22   OPEN   OpenSSH_for_Windows_9.5（通过离线 MSI 安装）
+  ✅ sshd 服务运行中
+  ✅ rdpuser 可 SSH 密码登录
+  注：本章保留完整安装步骤，供重装或部署其他机器时参考。
+
+
+--------------------------------------------------------------------------------
+  2.1 检查是否已安装 OpenSSH
+--------------------------------------------------------------------------------
+
+# ① 查看 OpenSSH Server 安装状态
+Get-WindowsCapability -Online -Name "OpenSSH.Server*" | Select Name,State
+
+  期望结果：
+     Name                    State
+     ----                    -----
+     OpenSSH.Server~~~~0.0.1.0  Installed      ← 已安装
+  异常：
+     State = NotPresent  → 未安装，执行 2.2
+
+
+# ② 查看 sshd 服务是否存在
+Get-Service sshd -ErrorAction SilentlyContinue | Select Name,Status,StartType
+
+  期望结果：
+     Name  Status   StartType
+     sshd  Running  Automatic
+  异常：
+     报错"找不到服务" → 未安装，执行 2.2
+
+
+================================================================================
+  2.2 安装 OpenSSH Server
+================================================================================
+
+  本机实际采用【离线 MSI 安装】（2.2.1），在线方式见 2.2.2。
+
+--------------------------------------------------------------------------------
+  2.2.1 离线 MSI 安装（本机采用，推荐）
+--------------------------------------------------------------------------------
+
+【为什么用离线包】
+  实测 Add-WindowsCapability 会返回 "Online: True" 但服务没注册
+  （典型现象：命令显示成功，但 Start-Service sshd 报"找不到服务"）
+  原因：
+    - 波浪号数量写错（正确 4 个：OpenSSH.Server~~~~0.0.1.0）
+    - Windows Update 组件损坏，FoD 包拉不下来
+    - 组策略禁用了按需功能安装
+  离线包绕开所有这些坑。
+
+【安装包位置（已下载到 Mac）】
+  /Users/leizhan/Desktop/VSCodeWorkSpace/OpenSSH安装包/
+      OpenSSH-Win64-v9.5.0.0.msi     5.5 MB  ← 推荐，双击安装
+      OpenSSH-Win64.zip              4.6 MB  ← 备用，手动解压注册
+  ~/Downloads/ 也有一份
+
+  版本：v9.5.0.0p1-Beta（微软官方 PowerShell 团队维护）
+  校验：D0CF11E0 标准 MSI 格式，含 Microsoft Corporation 签名信息
+  来源：https://github.com/PowerShell/Win32-OpenSSH/releases
+
+【方式 A：MSI 双击安装（最简单）】
+  1. 把 OpenSSH-Win64-v9.5.0.0.msi 传到 Windows（U盘/共享/EasyTier）
+  2. 双击运行
+     - 弹"Windows 已保护你的电脑" → 更多信息 → 仍要运行
+     - 要求 UAC → 点"是"
+  3. 一路 下一步 → 安装 → 完成
+  4. 管理员 PowerShell 执行：
+        Start-Service sshd
+        Set-Service -Name sshd -StartupType Automatic
+        Get-Service sshd
+        netstat -ano | findstr :22
+
+【方式 B：ZIP 手动安装（MSI 被策略拦截时）】
+  1. 把 OpenSSH-Win64.zip 传到 Windows
+  2. 解压，把 OpenSSH-Win64 文件夹改名为 OpenSSH 并放到：
+        C:\Program Files\OpenSSH
+     （即 C:\Program Files\OpenSSH\sshd.exe 存在）
+  3. 管理员 PowerShell 执行：
+        cd "C:\Program Files\OpenSSH"
+        powershell -ExecutionPolicy Bypass -File .\install-sshd.ps1
+        Start-Service sshd
+        Set-Service -Name sshd -StartupType Automatic
+
+【方式 C：之前装了一半，先清理再装】
+  Get-WindowsCapability -Online -Name "OpenSSH.Server*" | Remove-WindowsCapability -Online
+  sc.exe delete sshd
+  然后走方式 A 或 B
+
+
+--------------------------------------------------------------------------------
+  2.2.2 在线安装（Add-WindowsCapability，坑较多）
+--------------------------------------------------------------------------------
+
+【重要】必须在【管理员身份】的 PowerShell 中执行！
+
+# ① 安装（波浪号必须 4 个！）
+Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
+
+  ⚠️ 波浪号坑（本机踩过）
+     正确：OpenSSH.Server~~~~0.0.1.0    ← 4 个 ~
+     错误：OpenSSH.Server~~~0.0.1.0     ← 3 个 ~，会"假成功"
+     最保险写法（自动匹配，永不写错）：
+        Get-WindowsCapability -Online -Name "OpenSSH.Server*" | Add-WindowsCapability -Online
+
+  dism 等效：
+     dism /online /add-capability /capabilityname:OpenSSH.Server~~~~0.0.1.0
+
+  异常处理：
+     - 报 "0x800f0954"：组策略禁用了 Windows Update，改用离线 MSI（2.2.1）
+     - 长时间无响应：检查网络，或改用离线 MSI
+     - 报 "找不到源文件"：DISM /Online /Cleanup-Image /RestoreHealth 后重试
+
+# ② 启动服务 + 设为自启
+Start-Service sshd
+Set-Service -Name sshd -StartupType Automatic
+
+# ③ 验证
+Get-Service sshd | Select Name,Status,StartType
+netstat -ano | findstr :22
+  期望：sshd Running Automatic，且 0.0.0.0:22 LISTENING
+
+# ④ 放行防火墙（安装时通常已自动添加）
+Get-NetFirewallRule -Name *OpenSSH* | Select Name,DisplayName,Enabled,Direction
+  若没有：
+     New-NetFirewallRule -Name sshd -DisplayName 'OpenSSH Server (sshd)' -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22
+
+
+--------------------------------------------------------------------------------
+  2.2.3 安装成功验证清单
+--------------------------------------------------------------------------------
+
+  □ Get-Service sshd                    → Running / Automatic
+  □ netstat -ano | findstr :22          → 0.0.0.0:22 LISTENING
+  □ Get-NetFirewallRule -Name *OpenSSH* → Enabled: True
+  □ Mac 端 nc -z 10.126.126.3 22        → succeeded
+  □ ssh 用户名@10.126.126.3             → 能进命令行
+  □ Banner 显示 SSH-2.0-OpenSSH_for_Windows_9.5（本机实测）
+
+
+================================================================================
+  2.3 配置默认 Shell（可选，但强烈推荐）
+================================================================================
+
+【说明】Windows 默认把 SSH 登录的 shell 设为 cmd.exe。
+        改成 PowerShell 更好用（支持 ls、grep 等）。
+
+# ① 查看当前默认 shell
+Get-ItemProperty -Path "HKLM:\SOFTWARE\OpenSSH" -Name DefaultShell -ErrorAction SilentlyContinue
+
+# ② 设为 PowerShell
+New-ItemProperty -Path "HKLM:\SOFTWARE\OpenSSH" -Name DefaultShell `
+  -Value "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" `
+  -PropertyType String -Force
+
+# ③ 或者设为 PowerShell 7（如果装了 pwsh）
+New-ItemProperty -Path "HKLM:\SOFTWARE\OpenSSH" -Name DefaultShell `
+  -Value "C:\Program Files\PowerShell\7\pwsh.exe" `
+  -PropertyType String -Force
+
+
+================================================================================
+  2.4 从 Mac 连接
+================================================================================
+
+【前提】Mac 上退出 iKuuuVPN（否则流量被劫持）
+
+# ① 最简连接（用 Windows 本地账户）
+ssh rdpuser@10.126.126.3
+
+  首次连接会提示：
+     The authenticity of host '10.126.126.3' can't be established.
+     ED25519 key fingerprint is SHA256:xxxxx.
+     Are you sure you want to continue connecting (yes/no/[fingerprint])?
+  输入 yes 回车，然后输入密码（输入时屏幕不显示，正常）
+
+# ② 如果用户名带域名/计算机名
+ssh ITX-GAME-10H\\rdpuser@10.126.126.3
+   或
+ssh 'ITX-GAME-10H\rdpuser'@10.126.126.3
+
+# ③ 指定端口（若改过默认 22）
+ssh -p 2222 rdpuser@10.126.126.3
+
+# ④ 传文件
+#    上传 Mac → Windows
+scp 本地文件.txt rdpuser@10.126.126.3:C:/Users/rdpuser/Desktop/
+#    下载 Windows → Mac
+scp rdpuser@10.126.126.3:C:/Users/rdpuser/Desktop/文件.txt ./
+#    整个目录
+scp -r 本地目录 rdpuser@10.126.126.3:C:/Users/rdpuser/Desktop/
+
+# ⑤ 用 SFTP 交互式传文件
+sftp rdpuser@10.126.126.3
+  然后可用：ls / cd / get / put / mkdir / rm / bye
+
+
+================================================================================
+  2.5 免密登录（公钥认证，强烈推荐）
+================================================================================
+
+【在 Mac 上操作】
+
+# ① 生成密钥（如果还没有，一路回车即可）
+ls ~/.ssh/id_ed25519.pub 2>/dev/null || ssh-keygen -t ed25519 -C "mac-mini"
+
+# ② 把公钥复制到 Windows
+#    方法A：自动（需要 Windows 端 sshd 支持）
+ssh-copy-id rdpuser@10.126.126.3
+
+#    方法B：手动（更可靠）
+cat ~/.ssh/id_ed25519.pub | ssh rdpuser@10.126.126.3 `
+  "powershell -Command \"Add-Content -Path C:\Users\rdpuser\.ssh\authorized_keys -Value '$0'\""
+
+
+【在 Windows 上操作（方法C，最稳妥）】
+  1. 把 Mac 上 ~/.ssh/id_ed25519.pub 的内容复制出来
+  2. Windows 管理员 PowerShell 执行：
+
+     # 创建 .ssh 目录（如果不存在）
+     $sshDir = "C:\Users\rdpuser\.ssh"
+     if (!(Test-Path $sshDir)) { New-Item -ItemType Directory -Path $sshDir }
+
+     # 写入公钥（把 公钥内容 替换成实际的）
+     Add-Content -Path "$sshDir\authorized_keys" -Value "ssh-ed25519 AAAAC3Nza... mac-mini"
+
+     # 关键：修正权限（管理员账户的公钥必须走 administrators_authorized_keys）
+     # 如果是管理员账户，Windows 强制读取这个文件：
+     $adminKeys = "C:\ProgramData\ssh\administrators_authorized_keys"
+     Add-Content -Path $adminKeys -Value "ssh-ed25519 AAAAC3Nza... mac-mini"
+
+     # 修正文件权限（必须，否则 sshd 拒绝使用）
+     icacls $adminKeys /inheritance:r /grant "Administrators:F" /grant "SYSTEM:F"
+
+
+  ⚠️ 重要坑点：
+     管理员账户的公钥必须放在 C:\ProgramData\ssh\administrators_authorized_keys
+     而不是用户目录下的 .ssh\authorized_keys！
+     这是 Windows OpenSSH 的特殊设计，很多人卡在这里。
+
+# ③ 测试免密登录
+ssh rdpuser@10.126.126.3
+  能直接进去（不问密码）= 成功
+
+
+================================================================================
+  2.6 常见问题速查
+================================================================================
+
+现象                              原因                        解决
+--------------------------------------------------------------------------------
+22 refused                        未安装 sshd                 2.2 或离线安装
+Add-WindowsCapability 显示成功    波浪号写错/组件损坏          离线安装包
+但 Start-Service sshd 找不到服务
+22 refused                        服务未启动                  2.2.2 ②
+22 refused                        服务被禁用                  Set-Service sshd -StartupType Automatic
+重启后 SSH 失效                   服务非自启                  2.2.2 ②
+能连但密码总错                     用户名格式                  试 计算机名\用户名
+能连但密码总错                     账户无密码/被锁定            设密码
+"Permission denied (publickey)"   公钥位置错                  管理员账户用 administrators_authorized_keys
+"Permission denied" 但密码对       账户不在允许列表            加入 Remote Desktop Users 或 Administrators
+连接超时（非 refused）            防火墙拦截                  2.2.2 ④
+连接超时                          网络不通/VPN 劫持            关 iKuuuVPN，ping 测通
+登录后是 cmd 想换 PowerShell      默认 shell                  2.3 ②
+中文乱码                          编码问题                    chcp 65001 或在 PowerShell 里设 UTF-8
+ssh-copy-id 报错                   Windows 不支持该命令        用手动方法（2.5 方法C）
+
+
+================================================================================
+  2.7 SSH 与 RDP 对比
+================================================================================
+
+  项目          SSH                          RDP
+  ------------------------------------------------------------------------
+  端口          22                           3389
+  界面          命令行（纯文本）              图形桌面
+  资源占用      极低                         较高
+  文件传输      scp / sftp 原生支持          需共享文件夹或拖拽
+  多用户并发    支持                         需专业版+多会话补丁
+  适用场景      跑命令、改配置、运维          需要看图形界面
+  稳定性        断线可重连                   断线会话可能丢失
+  安全性        公钥认证更安全               密码认证为主
+
+
+================================================================================
+  2.8 SSH 安全加固建议
+================================================================================
+
+  1. 禁用密码登录（只用公钥）—— 最有效
+     编辑 C:\ProgramData\ssh\sshd_config：
+       PasswordAuthentication no
+       PubkeyAuthentication yes
+     然后重启：Restart-Service sshd
+
+  2. 修改默认端口（减少扫描）
+     编辑 sshd_config：
+       Port 2222
+     防火墙同步放行新端口：
+       New-NetFirewallRule -Name sshd-custom -DisplayName 'SSH 2222' -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 2222
+     重启服务：Restart-Service sshd
+
+  3. 限制登录用户（白名单）
+     sshd_config 末尾加：
+       AllowUsers rdpuser
+
+  4. 限制来源 IP（最有效，仅允许你的网络）
+       Remove-NetFirewallRule -Name sshd
+       New-NetFirewallRule -Name sshd -DisplayName 'SSH from LAN' -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 -RemoteAddress 10.126.126.0/24,192.168.110.0/23
+
+  5. 开启登录日志审计
+     Get-WinEvent -LogName "OpenSSH/Operational" -MaxEvents 20 | Format-Table TimeCreated,Message
+
+  6. 绝对不要在公网直接暴露 22 端口
+     用 EasyTier 这类虚拟局域网接入，或加跳板机/堡垒机
+
+
+================================================================================
+  2.9 sshd_config 配置文件位置
+================================================================================
+
+  配置文件：C:\ProgramData\ssh\sshd_config
+  日志目录：C:\ProgramData\ssh\logs\
+  主机密钥：C:\ProgramData\ssh\ssh_host_*_key
+
+  查看配置：
+     Get-Content C:\ProgramData\ssh\sshd_config
+
+  修改后必须重启服务：
+     Restart-Service sshd
+
+  测试配置语法（OpenSSH 8.1+ 支持）：
+     & "C:\Windows\System32\OpenSSH\sshd.exe" -t
+
+
+================================================================================
+  2.10 一键脚本（可选，管理员 PowerShell 直接粘贴运行）
+================================================================================
+
+  # ===== Windows 一键启用 SSH =====
+  Write-Host "1/6 检查 OpenSSH 状态..." -ForegroundColor Cyan
+  $cap = Get-WindowsCapability -Online -Name "OpenSSH.Server*"
+  if ($cap.State -ne "Installed") {
+      Write-Host "2/6 安装 OpenSSH Server..." -ForegroundColor Yellow
+      Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
+  } else {
+      Write-Host "2/6 已安装，跳过" -ForegroundColor Green
+  }
+  Write-Host "3/6 启动 sshd 服务..." -ForegroundColor Cyan
+  Start-Service sshd
+  Set-Service -Name sshd -StartupType Automatic
+  Write-Host "4/6 配置防火墙..." -ForegroundColor Cyan
+  if (-not (Get-NetFirewallRule -Name sshd -ErrorAction SilentlyContinue)) {
+      New-NetFirewallRule -Name sshd -DisplayName 'OpenSSH Server (sshd)' -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 | Out-Null
+  }
+  Write-Host "5/6 设置默认 Shell 为 PowerShell..." -ForegroundColor Cyan
+  New-ItemProperty -Path "HKLM:\SOFTWARE\OpenSSH" -Name DefaultShell -Value "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -PropertyType String -Force | Out-Null
+  Write-Host "6/6 验证..." -ForegroundColor Cyan
+  Get-Service sshd | Select Name,Status,StartType
+  netstat -ano | findstr :22
+  Write-Host "`n完成！从 Mac 执行: ssh 用户名@10.126.126.3" -ForegroundColor Green
+
+
+================================================================================
+================================================================================
+  第三章  Mac ↔ Windows 文件传输
+================================================================================
+
+【重要结论：拖拽不支持】
+  ❌ 从 Mac Finder 直接拖文件到 Windows App 的远程窗口 —— 不支持
+  ❌ 剪贴板复制"文件" —— 不支持（只支持文本和图片内容）
+
+  这是微软 Windows App 的设计限制，不是操作问题，也改不了。
+  已实测 Windows App 11.4.5 二进制确认：
+     ✅ --redirectfolders       支持文件夹重定向
+     ✅ drivestoredirect        支持磁盘映射
+     ✅ --redirectclipboard     支持剪贴板（文本/图片）
+     ❌ 无 Finder 拖入处理逻辑
+
+  替代方案共 5 种，按推荐度排序：
+     方案 1  文件夹重定向      ★★★★★  最接近"拖拽"体验
+     方案 2  .rdp 配置文件     ★★★★★  一次配好长期生效
+     方案 3  SSH/SCP          ★★★★★  最适合大文件、批量
+     方案 4  剪贴板            ★★☆☆☆  只适合文本/小图
+     方案 5  第三方工具        ★★★☆☆  应急用
+
+
+--------------------------------------------------------------------------------
+  3.1 文件夹重定向（最推荐，最像拖拽）
+--------------------------------------------------------------------------------
+
+【原理】
+  把 Mac 上的某个文件夹"挂载"到 Windows 里，变成一个网络磁盘。
+  Windows 里打开它就像打开本地文件夹，复制粘贴、双击打开、另存为都可以。
+
+【效果】
+  Windows「此电脑」里会多出一个盘，路径类似：
+     \\tsclient\Downloads           （共享 Downloads 文件夹时）
+     \\tsclient\Desktop             （共享 Desktop 时）
+
+
+--------------------------------------------------------------------------
+  操作 A：图形界面（30 秒搞定）
+--------------------------------------------------------------------------
+
+  1. 打开 Windows App
+  2. 在连接列表里【右键】你的电脑（10.126.126.3）
+  3. 选择【Edit】（编辑）/【设置】
+  4. 找到【Folders】（文件夹）标签页
+     - 不同版本可能叫：Folders / Shared Folders / 文件夹
+  5. 点击【＋】添加文件夹
+  6. 选择 Mac 上的文件夹，建议共享：
+        ~/Downloads       ← 最实用：Mac 下载完，Windows 直接用
+        ~/Desktop         ← 桌面互传
+        整个用户目录       ← 全能但要小心隐私
+  7. 保存设置
+  8. 断开并重新连接（必须重连才生效）
+
+  连上后在 Windows「此电脑」底部会看到：
+     Mac 上的 Downloads (\\tsclient\Downloads)
+
+
+--------------------------------------------------------------------------
+  操作 B：命令行启动（图形界面找不到 Folders 标签时用）
+--------------------------------------------------------------------------
+
+  # 方式 1：只共享 Downloads
+  open -a "Windows App" --args \
+    --rdpfilecontents "full address:s:10.126.126.3
+  redirectfolders:i:1
+  drivestoredirect:s:*"
+
+  # 方式 2：直接指定要共享的文件夹路径
+  open -a "Windows App" --args \
+    --host 10.126.126.3 \
+    --redirectfolders true
+
+  说明：
+     --redirectfolders true    开启文件夹重定向
+     drivestoredirect:s:*      挂载所有可用磁盘（* 表示全部）
+
+
+--------------------------------------------------------------------------
+  验证是否生效（在 Windows 里操作）
+--------------------------------------------------------------------------
+
+  # ① 打开文件资源管理器，看"此电脑"是否有 tsclient 盘
+  # ② 或者命令行验证：
+  dir \\tsclient\Downloads
+
+  # ③ PowerShell 里查看映射：
+  Get-PSDrive | Where-Object {$_.DisplayRoot -like "*tsclient*"}
+
+
+--------------------------------------------------------------------------
+  使用技巧
+--------------------------------------------------------------------------
+
+  · 共享 Downloads 后，Mac 上 Safari/Chrome 下载的文件
+    在 Windows 里立即可见，无需任何复制操作
+
+  · Windows 里可以直接双击运行 \\tsclient\Downloads 里的 .msi/.exe
+    （但安装到 Windows 本地磁盘更稳，网络盘运行可能受限）
+
+  · 传输大文件时，先把文件放到共享文件夹，
+    再在 Windows 里复制到本地 C 盘，速度比网络盘直接运行快
+
+  · 权限问题：如果 Windows 提示"拒绝访问"，
+    在 Mac 上检查该文件夹的共享权限（系统设置 → 通用 → 共享）
+
+
+================================================================================
+  3.2 .rdp 配置文件（已生成）
+================================================================================
+
+【文件位置】
+  /Users/leizhan/Desktop/VSCodeWorkSpace/Windows-10.126.126.3.rdp
+
+【关键配置说明】
+  full address:s:10.126.126.3        连接地址（EasyTier 虚拟 IP）
+  username:s:ITX-GAME-10H\rdpuser    预填用户名
+  redirectclipboard:i:1              剪贴板共享（文本/图片）
+  drivestoredirect:s:*               挂载所有磁盘 ★ 核心
+  authentication level:i:2           证书警告处理（2=不阻止连接）
+  screen mode id:i:2                 全屏模式
+
+【使用方法】
+  1. 双击 Windows-10.126.126.3.rdp
+  2. 首次会提示证书警告 → 勾选"不再询问" → 继续
+  3. 输入密码
+  4. 连上后「此电脑」里就有 Mac 的磁盘了
+
+【自定义 .rdp（想改的话）】
+  用文本编辑器打开，常用字段：
+     full address:s:IP地址              改连接地址
+     desktopwidth:i:2560                改分辨率宽
+     desktopheight:i:1440               改分辨率高
+     drivestoredirect:s:C:\;D:\         只挂载指定盘（Windows 本地盘）
+     drivestoredirect:s:*               挂载全部
+     redirectclipboard:i:1              1=开剪贴板 0=关
+     audiomode:i:0                      0=本地播放声音 2=不播放
+
+  注意：每行一个 key:type:value，type 通常是 s(字符串) 或 i(整数)
+
+
+================================================================================
+  3.3 SSH / SCP（最适合大文件、批量传输）
+================================================================================
+
+【前提】Windows 已装 OpenSSH Server（见本文档 SSH 章节）
+
+【Mac → Windows 上传】
+  # 单个文件
+  scp ~/Downloads/OpenSSH-Win64-v9.5.0.0.msi rdpuser@10.126.126.3:C:/Users/rdpuser/Desktop/
+
+  # 整个文件夹（-r 递归）
+  scp -r ~/Downloads/OpenSSH安装包 rdpuser@10.126.126.3:C:/Users/rdpuser/Desktop/
+
+  # 指定端口
+  scp -P 2222 文件 rdpuser@10.126.126.3:C:/Users/rdpuser/Desktop/
+
+【Windows → Mac 下载】
+  scp rdpuser@10.126.126.3:C:/Users/rdpuser/Desktop/报告.docx ~/Downloads/
+  scp -r rdpuser@10.126.126.3:C:/Users/rdpuser/Documents ~/Downloads/
+
+【交互式 SFTP（适合浏览+选择）】
+  sftp rdpuser@10.126.126.3
+
+  进入后可用命令：
+     ls              列出远程文件
+     lls             列出本地文件
+     cd 目录         切换远程目录
+     lcd 目录        切换本地目录
+     get 文件        下载单个文件
+     put 文件        上传单个文件
+     get -r 目录     递归下载
+     put -r 目录     递归上传
+     mkdir 目录      创建远程目录
+     rm 文件         删除远程文件
+     pwd / lpwd      显示远程/本地当前目录
+     bye / exit      退出
+
+【路径写法注意】
+  Windows 路径用正斜杠 / 或双反斜杠 \\ 都可以：
+     C:/Users/rdpuser/Desktop/      ✅ 推荐
+     C:\\Users\\rdpuser\\Desktop\\  ✅ 也可
+     "C:\Users\rdpuser\Desktop\"    ⚠️ 引号内单反斜杠可能被转义
+
+  盘符后面必须跟冒号，且路径中不能有未转义的空格。
+
+【常用 scp 参数】
+  -r          递归复制目录
+  -P 端口     指定端口（注意大写 P，ssh 是小写 -p）
+  -C          压缩传输（慢网络用）
+  -p          保留时间戳和权限
+  -v          显示详细过程（排错用）
+  -l 8000     限速 8000 Kbit/s
+
+
+================================================================================
+  3.4 剪贴板（只适合文本和小图）
+================================================================================
+
+【支持】
+  ✅ 文本：Mac 复制 → Windows 粘贴（Cmd+C / Ctrl+V）
+  ✅ 图片：Mac 截图（Cmd+Shift+4）→ Windows 里 Ctrl+V
+  ✅ 部分富文本
+
+【不支持】
+  ❌ 文件：复制文件本身不行，只能复制文件里的内容
+  ❌ 文件夹
+
+【开启方式】
+  Windows App 连接设置里勾选【Clipboard】（剪贴板）
+  或 .rdp 文件里设 redirectclipboard:i:1
+
+【典型用法】
+  · 在 Mac 上复制一段代码/命令，到 Windows 终端粘贴执行
+  · Mac 截图后直接在 Windows 聊天窗口粘贴
+  · 复制网页文字/链接跨系统使用
+
+
+================================================================================
+  3.5 第三方工具（应急）
+================================================================================
+
+【局域网 / 虚拟局域网内】
+  · EasyTier 自带文件传输（如果 GUI 版本有该功能）
+  · Python 临时 HTTP 服务（两端都方便）：
+      Mac 上：  cd ~/Downloads && python3 -m http.server 8000
+      Windows：浏览器打开 http://10.126.126.1:8000 下载
+      注意：Windows 防火墙可能要放行，或用 EasyTier IP
+
+【跨网络】
+  · 微信 / QQ 文件传输助手（最简单，无需配置）
+  · iCloud Drive / OneDrive / 百度网盘
+  · 局域网共享文件夹（SMB）：
+      Mac 开共享：系统设置 → 通用 → 共享 → 文件共享
+      Windows 访问：\\10.126.126.1
+
+【U 盘 / 移动硬盘】
+  · 最原始但最可靠，exFAT 格式两端都认
+  · 适合超大文件（几十 GB）
+
+
+================================================================================
+  3.6 方案对比表
+================================================================================
+
+  方案              速度    易用性  大文件  批量   需要安装  推荐场景
+  --------------------------------------------------------------------------
+  文件夹重定向      ★★★★   ★★★★★  ★★★★   ★★★★   否       日常互传
+  .rdp 配置         ★★★★   ★★★★★  ★★★★   ★★★★   否       长期使用
+  SSH/SCP           ★★★★★  ★★★☆   ★★★★★  ★★★★★  是(SSH)  大文件/批量
+  剪贴板            ★★★★★  ★★★★★  ★☆☆☆   ★☆☆☆   否       文本/小图
+  HTTP 临时服务     ★★★★   ★★★☆   ★★★★   ★★★★   否       临时应急
+  微信/网盘         ★★☆☆   ★★★★★  ★★★☆   ★★★☆   是       跨网络
+  U 盘              ★★★★★  ★★☆☆   ★★★★★  ★★★★   否       超大文件
+
+
+================================================================================
+  针对"传 OpenSSH 安装包到 Windows"的具体做法
+================================================================================
+
+【最快：文件夹重定向】
+  1. Windows App 连接设置 → Folders → 添加 ~/Downloads
+  2. 重连
+  3. Windows 打开「此电脑」→「Mac 上的 Downloads」
+  4. 找到 OpenSSH-Win64-v9.5.0.0.msi
+  5. 复制到 Windows 桌面，双击安装
+
+
+【次快：EasyTier 局域网 HTTP】
+  Mac 上执行：
+     cd ~/Downloads
+     python3 -m http.server 8000
+  Windows 浏览器打开：
+     http://10.126.126.1:8000
+  点击 OpenSSH-Win64-v9.5.0.0.msi 下载
+
+
+【最省事：微信/QQ】
+  Mac 微信 → 文件传输助手 → 发送 MSI 文件
+  Windows 微信 → 文件传输助手 → 下载 → 双击安装
+
+
+================================================================================
+  常见问题
+================================================================================
+
+现象                              原因                        解决
+--------------------------------------------------------------------------------
+拖文件到 RDP 窗口无反应           不支持拖拽                  用文件夹重定向
+复制文件后 Windows 粘贴无效       剪贴板只传内容不传文件      用文件夹重定向
+「此电脑」里没有 tsclient 盘      未开启文件夹重定向          方案 1 操作 A
+「此电脑」里没有 tsclient 盘      改了设置但没重连            断开重连
+tsclient 盘打开提示拒绝访问       Mac 端文件夹权限            检查系统设置→共享
+网络盘里双击 exe 无法运行         网络盘执行限制              先复制到本地 C 盘
+scp 提示 Permission denied        公钥/密码问题               见 SSH 章节
+scp 路径报错                      路径格式错                  用 C:/Users/... 格式
+传输速度很慢                      走了中继未 P2P              检查 EasyTier peer 状态
+剪贴板单向可用                    一端未开启重定向            两端都检查设置
+
+
+================================================================================
+================================================================================
+  第四章  程序固定目录 + 开机自启 + 版本升级替换
+        （以 ScoreCardUWB 为例，2026-12-04 实操验证通过）
+================================================================================
+
+【本章解决的问题】
+  1. exe 目录名带版本号和日期（如 ScoreCardUWB_v1.0.0_1_20261204_102104），
+     每升级一次路径就变，开机自启快捷方式必须跟着改，非常麻烦
+  2. 桌面上的新版本无法拖到 C 盘根目录（提示"需要管理员权限"）
+  3. 升级后忘记更新自启指向，导致开机启动的还是旧版本
+  4. 启动位置选错，导致不需要自动启动的账户也启动了程序
+
+【最终方案】
+  固定目录：C:\ScoreCardUWB
+  自启位置：C:\Users\Administrator\AppData\Roaming\Microsoft\Windows\
+            Start Menu\Programs\Startup\ScoreCardUWB.lnk
+            ↑ 仅 Administrator 登录时执行（本机需求）
+  以后升级：只替换 C:\ScoreCardUWB\ 里的文件，快捷方式永不用改
+
+
+================================================================================
+  4.1 三种启动位置的选择（★ 最容易搞错的地方）
+================================================================================
+
+  ┌────────────────────────────────────────────────────────────────────────┐
+  │ 位置                                                  │ 谁登录时执行      │
+  ├────────────────────────────────────────────────────────────────────────┤
+  │ C:\ProgramData\Microsoft\Windows\Start Menu\           │ 所有用户          │
+  │   Programs\StartUp\                                    │ （含 Administrator│
+  │                                                        │ 和 rdpuser）      │
+  ├────────────────────────────────────────────────────────────────────────┤
+  │ C:\Users\Administrator\AppData\Roaming\Microsoft\      │ 仅 Administrator  │
+  │   Windows\Start Menu\Programs\Startup\                 │ ★ 本机需求        │
+  ├────────────────────────────────────────────────────────────────────────┤
+  │ C:\Users\rdpuser\AppData\Roaming\Microsoft\            │ 仅 rdpuser        │
+  │   Windows\Start Menu\Programs\Startup\                 │ （rdpuser 不登录  │
+  │                                                        │  等于永不执行）    │
+  └────────────────────────────────────────────────────────────────────────┘
+
+  ⚠️ 本机踩过的坑：
+     最初写到了 C:\ProgramData\...\StartUp（所有用户），
+     结果 RDP 用 rdpuser 登录时也自动启动了 ScoreCardUWB。
+     如果只希望 Administrator 登录时启动，必须写到
+     C:\Users\Administrator\...\Startup。
+
+  ⚠️ 绝对不要写到 C:\Users\rdpuser\...\Startup
+     rdpuser 不交互式登录，那里的快捷方式永远不会执行。
+
+  三种方式能力对比：
+
+    位置              需管理员令牌   仅指定用户   可延迟   可重试   本机推荐
+    ----------------------------------------------------------------------
+    ProgramData 启动夹     否           ❌          ❌       ❌        ❌
+    Administrator 启动夹   视情况(*)    ✅          ❌       ❌        ✅
+    计划任务               ✅ 需高令牌  ✅          ✅       ✅        备选
+
+    (*) SSH 用 rdpuser 登录时是中完整性令牌，可能无法写 Administrator
+        的用户目录，此时需用 RDP 桌面或 icacls 授权，见 4.4。
+
+
+================================================================================
+  4.2 首次部署（从版本目录改为固定目录）
+================================================================================
+
+--------------------------------------------------------------------------------
+  步骤 1：停掉正在运行的程序
+--------------------------------------------------------------------------------
+  taskkill /f /im ScoreCardUWB.exe
+  （提示"没有找到进程"属正常，说明未运行）
+
+--------------------------------------------------------------------------------
+  步骤 2：删除旧版本目录（确认新版本可用后再做）
+--------------------------------------------------------------------------------
+  rmdir /s /q "C:\ScoreCardUWB_v1.0.0_1_20261204_102104"
+
+--------------------------------------------------------------------------------
+  步骤 3：移动到固定目录（同盘 move = 重命名，瞬间完成）
+--------------------------------------------------------------------------------
+  move "C:\Users\rdpuser\Desktop\ScoreCardUWB_v1.0.0_1_20261204_115609" "C:\ScoreCardUWB"
+
+  如果报"拒绝访问"（C 盘根目录受保护），改用 RDP 管理员 PowerShell：
+     Move-Item "C:\Users\rdpuser\Desktop\ScoreCardUWB_v1.0.0_1_20261204_115609" "C:\ScoreCardUWB" -Force
+  或在资源管理器里拖拽，弹窗点「继续」。
+
+--------------------------------------------------------------------------------
+  步骤 4：验证目录内容
+--------------------------------------------------------------------------------
+  dir "C:\ScoreCardUWB"
+
+  必须确认：exe 本体 + 所有依赖文件（DLL、配置、资源目录）都在。
+  move 整个目录会把里面所有内容一起带过来，不要只移 exe。
+
+--------------------------------------------------------------------------------
+  步骤 5：创建开机自启快捷方式（写入 Administrator 启动文件夹）
+--------------------------------------------------------------------------------
+  cmd 里整行粘贴（不能断行）：
+
+  powershell -NoProfile -Command "$ws=New-Object -ComObject WScript.Shell; $l=$ws.CreateShortcut('C:\Users\Administrator\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\ScoreCardUWB.lnk'); $l.TargetPath='C:\ScoreCardUWB\ScoreCardUWB.exe'; $l.WorkingDirectory='C:\ScoreCardUWB'; $l.Save(); Write-Host OK"
+
+  输出 OK 即成功。
+
+  各字段作用：
+     TargetPath        exe 完整路径（必须准确）
+     WorkingDirectory  工作目录（★ 必须设，否则程序找不到自己的配置/资源）
+     Save()            写入磁盘
+
+--------------------------------------------------------------------------------
+  步骤 6：验证快捷方式指向
+--------------------------------------------------------------------------------
+  dir "C:\Users\Administrator\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup"
+
+  powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('C:\Users\Administrator\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\ScoreCardUWB.lnk'); $s.TargetPath; $s.WorkingDirectory"
+
+  期望输出：
+     C:\ScoreCardUWB\ScoreCardUWB.exe
+     C:\ScoreCardUWB
+
+--------------------------------------------------------------------------------
+  步骤 7：重启验证
+--------------------------------------------------------------------------------
+  shutdown /r /t 5
+
+  开机后确认：
+     □ 自动进入 Administrator 桌面（不弹登录框）
+     □ 约 10~30 秒后 ScoreCardUWB 窗口自动出现
+     □ RDP 用 rdpuser 登录后，程序【不会】自动启动（符合本机需求）
+
+
+================================================================================
+  4.3 以后每次版本升级（核心流程）
+================================================================================
+
+【前提】目录已固定为 C:\ScoreCardUWB，快捷方式指向该目录，永不修改。
+
+--------------------------------------------------------------------------------
+  升级 3 步
+--------------------------------------------------------------------------------
+
+  ① 停掉旧程序
+     taskkill /f /im ScoreCardUWB.exe
+
+  ② 用新版本文件覆盖 C:\ScoreCardUWB\
+     · 方式 A：把新版文件复制到该目录，遇到同名文件选择"替换"
+     · 方式 B：先清空目录再拷入（注意保留必要的配置文件！）
+     · 方式 C：命令行覆盖（推荐，可靠）
+          xcopy /E /Y /I "D:\新版本\*" "C:\ScoreCardUWB\"
+
+  ③ 启动验证
+     start "" "C:\ScoreCardUWB\ScoreCardUWB.exe"
+
+  ✅ 快捷方式完全不用动，开机自启自动使用新版本。
+
+
+--------------------------------------------------------------------------
+  升级时要注意的 3 件事
+--------------------------------------------------------------------------
+
+  1. 配置文件不要被覆盖
+     如果程序把配置写在 exe 同目录（如 config.ini、data.db），
+     覆盖前先备份：
+        copy "C:\ScoreCardUWB\config.ini" "C:\ScoreCardUWB\config.ini.bak"
+     覆盖后再确认配置是否需要恢复。
+
+  2. 依赖文件要一起替换
+     只替换 exe 而 DLL 还是旧的，可能出现版本不匹配崩溃。
+     建议整个目录一起覆盖。
+
+  3. 如果新版需要更高权限（双击弹 UAC）
+     启动文件夹方案会失败（被静默拦截或弹窗）。
+     此时必须改用计划任务 + RunLevel Highest，见 4.5。
+
+
+================================================================================
+  4.4 已经设成「所有用户」了，怎么改成「仅 Administrator」
+================================================================================
+
+【症状】
+  用 rdpuser 登录（RDP 或本地）后，ScoreCardUWB 也被自动启动了。
+  原因：快捷方式在 C:\ProgramData\...\StartUp（所有用户启动文件夹）。
+
+【修正：删旧 + 建新】
+
+--------------------------------------------------------------------------------
+  第 1 步：删除「所有用户」启动文件夹里的那份
+--------------------------------------------------------------------------------
+  del "C:\ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp\ScoreCardUWB.lnk"
+
+  （如果提示"找不到文件"，说明已经删过或本来不在那，跳过）
+
+--------------------------------------------------------------------------------
+  第 2 步：创建到 Administrator 自己的启动文件夹
+--------------------------------------------------------------------------------
+  cmd 整行粘贴：
+
+  powershell -NoProfile -Command "$ws=New-Object -ComObject WScript.Shell; $l=$ws.CreateShortcut('C:\Users\Administrator\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\ScoreCardUWB.lnk'); $l.TargetPath='C:\ScoreCardUWB\ScoreCardUWB.exe'; $l.WorkingDirectory='C:\ScoreCardUWB'; $l.Save(); Write-Host OK"
+
+--------------------------------------------------------------------------------
+  第 3 步：验证两边
+--------------------------------------------------------------------------------
+  dir "C:\ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp"
+  dir "C:\Users\Administrator\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup"
+
+  期望：第一份【没有】ScoreCardUWB.lnk，第二份【有】。
+
+--------------------------------------------------------------------------------
+  第 4 步：重启验证
+--------------------------------------------------------------------------------
+  shutdown /r /t 5
+
+  期望：
+     ✅ 自动登录 Administrator → 程序自动启动
+     ✅ RDP 用 rdpuser 登录 → 程序不启动
+
+--------------------------------------------------------------------------------
+  ⚠️ 第 2 步可能报「拒绝访问」的 3 种解法
+--------------------------------------------------------------------------------
+
+  原因：SSH 用 rdpuser 登录拿到的是中完整性令牌（被 UAC 过滤），
+        可能无权写 C:\Users\Administrator\ 下的目录。
+
+  解法 A（最稳）：RDP 用 Administrator 登录
+     进桌面后开 PowerShell（天生高完整性），直接跑第 2 步命令。
+
+  解法 B：SSH 里临时授权给 rdpuser（用完可撤销）
+     icacls "C:\Users\Administrator\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup" /grant "rdpuser:(OI)(CI)F"
+     然后跑第 2 步，完成后撤销：
+     icacls "C:\Users\Administrator\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup" /remove "rdpuser"
+
+  解法 C：SSH 改用 Administrator 登录（高完整性令牌）
+     ssh Administrator@10.126.126.3
+     然后跑第 2 步。
+
+--------------------------------------------------------------------------------
+  验证令牌完整性（判断走哪条路）
+--------------------------------------------------------------------------------
+  whoami /groups | findstr "S-1-16"
+     S-1-16-12288 → 高完整性，可直接写
+     S-1-16-8192  → 中完整性，需要解法 A/B/C
+
+
+================================================================================
+  4.5 如果启动文件夹方案失效，改用计划任务
+================================================================================
+
+  判断依据：开机后进程不存在，或 tasklist 里没有 ScoreCardUWB.exe
+
+  前提：必须有高完整性令牌
+     · RDP 用 Administrator 登录后的 PowerShell（天生高完整性）✅
+     · SSH 登录自建管理员账户（中完整性）❌ 会失败
+
+  RDP 桌面管理员 PowerShell 里执行：
+
+  $exe = "C:\ScoreCardUWB\ScoreCardUWB.exe"
+  $action = New-ScheduledTaskAction -Execute $exe -WorkingDirectory "C:\ScoreCardUWB"
+  $trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:COMPUTERNAME\Administrator"
+  $trigger.Delay = "PT20S"
+  $principal = New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\Administrator" -LogonType Interactive -RunLevel Highest
+  $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit (New-TimeSpan -Hours 0)
+  Register-ScheduledTask -TaskName "ScoreCardUWB-AutoStart" -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force
+
+  计划任务相对启动文件夹的优势：
+     · 可设延迟启动（避开开机繁忙期）
+     · 可设失败重试
+     · 可指定最高权限（绕过 UAC）
+     · 可精确指定运行账户
+
+  验证：
+     Get-ScheduledTask -TaskName "ScoreCardUWB-AutoStart" | Select TaskName,State
+     Get-ScheduledTask -TaskName "ScoreCardUWB-AutoStart" | Get-ScheduledTaskInfo
+     （LastTaskResult = 0 表示成功）
+
+
+================================================================================
+  4.6 多账户运行的重要认知
+================================================================================
+
+【核心结论】RDP 用哪个账户登录，决定你看到的是什么。
+
+--------------------------------------------------------------------------------
+  情况 A：RDP 用 Administrator 登录 → 接管同一会话（推荐）
+--------------------------------------------------------------------------------
+  本地控制台 Administrator 会话 ←→ RDP Administrator 登录
+              ↓
+      接管同一个会话（会话 ID 相同）
+              ↓
+  看到的就是开机自启跑起来的那个 UWB，同一个进程
+
+  本地物理屏幕被锁定，但程序还是同一批。
+
+--------------------------------------------------------------------------------
+  情况 B：RDP 用 rdpuser 登录 → 独立会话，看不到 Administrator 的程序
+--------------------------------------------------------------------------------
+  会话 1: Administrator（本地控制台，程序继续跑）
+           └─ ScoreCardUWB.exe  配置在 C:\Users\Administrator\AppData\
+
+  会话 2: rdpuser（RDP 新建会话，ID 不同）
+           └─ 空桌面，ScoreCardUWB 不会自动启动（自启仅绑定 Administrator）
+              若手动启动，则生成第二个实例，配置在 C:\Users\rdpuser\AppData\
+
+  配置文件完全独立（各自用户目录），但程序运行可能互相冲突。
+
+--------------------------------------------------------------------------------
+  配置隔离对照表
+--------------------------------------------------------------------------------
+  项目                          位置                                    共享？
+  --------------------------------------------------------------------------
+  %APPDATA%\UWB\                C:\Users\<用户>\AppData\Roaming\         否
+  %LOCALAPPDATA%\UWB\           C:\Users\<用户>\AppData\Local\           否
+  Documents\                    C:\Users\<用户>\Documents\               否
+  注册表 HKCU\                  用户配置单元                             否
+  程序本体                      C:\ScoreCardUWB\                         是
+  注册表 HKLM\                  系统级                                   是
+  ProgramData\                  机器级                                   是
+  Windows 服务                  机器级                                   是
+
+--------------------------------------------------------------------------------
+  "完全互不影响"不成立的 6 个共享点（可能冲突）
+--------------------------------------------------------------------------------
+  ① 全局命名互斥体（Global\ 前缀）→ 第二个实例可能直接退出
+  ② 固定端口监听               → 第二个实例绑定失败
+  ③ exe 同目录的配置/日志       → 同时写可能冲突或损坏
+  ④ ProgramData 下的数据        → 共享，可能互相覆盖
+  ⑤ 数据库文件（SQLite/Access） → 文件锁冲突，极端情况损坏
+  ⑥ 独占硬件（串口、相机、USB、加密狗）→ 第二个实例无法访问
+
+  多数工控/读卡类软件是单实例设计，第二个实例要么起不来，
+  要么激活第一个——在 rdpuser 会话里可能看到空窗口或报错。
+
+--------------------------------------------------------------------------
+  SSH 启动的隐藏实例
+--------------------------------------------------------------------------
+  SSH 是非交互会话，启动的 GUI 程序：
+     · 进程真实存在，占着端口/硬件/互斥体
+     · 但桌面上看不到窗口
+     · 容易造成"幽灵实例"冲突
+
+  所以不要在 SSH 里直接 start exe 来测试界面，
+  应通过启动文件夹/计划任务，让系统在交互式会话里启动。
+
+--------------------------------------------------------------------------
+  检查当前有几个实例
+--------------------------------------------------------------------------
+  # 看所有会话
+  query session
+
+  # 看 UWB 进程及所属会话（关键看 Session# 列）
+  tasklist /fi "imagename eq ScoreCardUWB.exe" /v
+
+  Session# 含义：
+     0 = 服务/SSH 启动的后台会话
+     1 = Administrator 控制台会话
+     2 = rdpuser 的 RDP 会话
+
+  出现两行不同 Session# = 两个独立实例。
+
+  # 看配置是否在各自目录
+  dir "C:\Users\Administrator\AppData\Roaming" | findstr /i uwb
+  dir "C:\Users\rdpuser\AppData\Roaming" | findstr /i uwb
+
+
+================================================================================
+  4.7 操作纪律（务必遵守）
+================================================================================
+
+  ⚠️ 远程用完不要点「注销」！
+     · 直接关闭 RDP 窗口  → 会话保留，程序继续跑 ✅
+     · 点「开始 → 注销」  → 所有程序被杀，需重启才恢复 ❌
+     · logoff 命令        → 同上，绝对不要用 ❌
+
+  ⚠️ RDP 一律用 Administrator 登录
+     rdpuser 只留给 SSH（跑命令、传文件）。
+     用 rdpuser 登 RDP 看不到自启的 UWB，容易误判"没启动"再开一个。
+
+  ⚠️ 自启快捷方式只放在 Administrator 的 Startup
+     放 C:\ProgramData\...\StartUp 会让所有用户（含 rdpuser）登录都启动。
+     详见 4.1 和 4.4。
+
+  ⚠️ 升级前先 taskkill
+     程序运行时替换 exe 会失败（文件被占用）。
+
+  ⚠️ 目录名固定后不要再改
+     一旦改回带版本号的目录，快捷方式又要跟着改，前功尽弃。
+
+
+================================================================================
+  4.8 命令速查
+================================================================================
+
+  停程序            taskkill /f /im ScoreCardUWB.exe
+  移目录            move "源路径" "C:\ScoreCardUWB"
+  删目录            rmdir /s /q "路径"
+  看目录内容        dir "C:\ScoreCardUWB"
+  启动程序          start "" "C:\ScoreCardUWB\ScoreCardUWB.exe"
+  覆盖升级          xcopy /E /Y /I "D:\新版本\*" "C:\ScoreCardUWB\"
+  重启              shutdown /r /t 5
+  查会话            query session
+  查进程+会话       tasklist /fi "imagename eq ScoreCardUWB.exe" /v
+  查令牌完整性      whoami /groups | findstr "S-1-16"
+
+  查所有用户启动夹  dir "C:\ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp"
+  查Admin启动夹     dir "C:\Users\Administrator\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup"
+
+  查快捷方式指向    powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('C:\Users\Administrator\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\ScoreCardUWB.lnk'); $s.TargetPath; $s.WorkingDirectory"
+
+
+================================================================================
+  4.9 本次实操记录（2026-12-04）
+================================================================================
+
+  环境：
+     Windows 10 Pro x64 22H2 (19045.6466)
+     计算机名 ITX-GAME-10H
+     SSH 账户 rdpuser（管理员组，中完整性令牌）
+     远程 IP  10.126.126.3（EasyTier 虚拟网）
+
+  已完成：
+     ✅ OpenSSH Server 9.5 安装并运行（22 端口）
+     ✅ rdpuser 可 SSH 登录
+     ✅ ScoreCardUWB 目录改为固定路径 C:\ScoreCardUWB
+     ✅ 自启快捷方式创建（初版误放在 ProgramData 所有用户启动夹）
+     ⚠️ 发现 rdpuser 登录时也自动启动 → 改为仅 Administrator
+        新位置：C:\Users\Administrator\AppData\Roaming\Microsoft\Windows\
+                Start Menu\Programs\Startup\ScoreCardUWB.lnk
+
+  验证命令与期望输出：
+     dir "C:\ScoreCardUWB"
+       → 看到 ScoreCardUWB.exe（666,624 字节）
+
+     powershell -NoProfile -Command "$s=...; $s.TargetPath; $s.WorkingDirectory"
+       → C:\ScoreCardUWB\ScoreCardUWB.exe
+       → C:\ScoreCardUWB
+
+  待验证：
+     □ 重启后自动登录 Administrator + 程序自动启动
+     □ RDP 用 rdpuser 登录时程序不自动启动
+
+
+================================================================================
+                             文档结束
+================================================================================
