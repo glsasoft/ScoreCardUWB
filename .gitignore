@@ -155,4 +155,6 @@ _javac_test
 /Assets/我的临时文件/
 /Assets/我的临时文件.meta
 /Assets/ScreenShots
-/Captures
+/Captures、
+/Docs/单屏*
+/Captures/*.png

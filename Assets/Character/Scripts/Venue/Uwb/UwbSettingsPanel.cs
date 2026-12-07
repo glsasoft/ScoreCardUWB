@@ -118,6 +118,11 @@ namespace LetsPiu.Character.Uwb
         bool _alertVisible;
         string _alertTitle = "";
         string _alertBody = "";
+
+        bool _nightPowerEnabled;
+        string _nightHibernateHHmm = WindowsNightPowerSchedule.DefaultHibernate;
+        string _nightWakeHHmm = WindowsNightPowerSchedule.DefaultWake;
+        string _nightPowerStatus = "";
         bool _confirmClearRegister;
 
         GUIStyle _box;
@@ -161,6 +166,26 @@ namespace LetsPiu.Character.Uwb
 
             Current = this;
             _showFps = PlayerPrefs.GetInt(ShowFpsPrefKey, 0) == 1;
+            LoadNightPowerUi();
+            WindowsNightPowerSchedule.EnsureDefaultAppliedOnceAsync((ok, msg) =>
+            {
+                if (!ok || string.IsNullOrEmpty(msg))
+                    return;
+                // 回调可能在后台线程，状态仅作日志；UI 下次打开系统设置时再刷新
+                Debug.Log("[NightPower] bootstrap: " + msg);
+            });
+            LoadNightPowerUi();
+        }
+
+        void LoadNightPowerUi()
+        {
+            WindowsNightPowerSchedule.Status st = WindowsNightPowerSchedule.Load();
+            _nightPowerEnabled = st.enabled;
+            _nightHibernateHHmm = st.hibernateHHmm;
+            _nightWakeHHmm = st.wakeHHmm;
+            _nightPowerStatus = st.enabled
+                ? ("已启用 " + st.hibernateHHmm + " 休眠 / " + st.wakeHHmm + " 开机")
+                : "未启用";
         }
 
         void OnDestroy()
@@ -418,7 +443,7 @@ namespace LetsPiu.Character.Uwb
         void DrawSystemSettingsContent()
         {
             GUILayout.Label("系统设置", _title);
-            GUILayout.Label("UWB 纠偏（延迟/网格）、预注册、清除注册、帧率显示、退出程序。与 UWB 数据源「应用」无关。", _label);
+            GUILayout.Label("UWB 纠偏（延迟/网格）、预注册、清除注册、帧率显示、夜间休眠/开机、退出程序。与 UWB 数据源「应用」无关。", _label);
 
             UwbRuntime runtime = FindRuntime();
             if (runtime != null)
@@ -514,11 +539,60 @@ namespace LetsPiu.Character.Uwb
             if (GUILayout.Button(_showFps ? "帧率显示：开（点击关闭）" : "帧率显示：关（点击开启）", _btn, GUILayout.Height(48)))
                 SetShowFps(!_showFps);
 
+            DrawNightPowerSettings();
+
             GUILayout.Space(18);
             GUILayout.Label("程序", _title);
             GUILayout.Space(6);
             if (GUILayout.Button("退出程序", _btn, GUILayout.Height(52)))
                 QuitApp();
+        }
+
+        void DrawNightPowerSettings()
+        {
+            GUILayout.Space(18);
+            GUILayout.Label("夜间自动休眠 / 开机", _title);
+            GUILayout.Label(
+                "写入 Windows 计划任务：到点休眠、到点唤醒；休眠时段内若意外醒来会再次休眠。默认 23:00→09:00。",
+                _label);
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            GUILayout.Label("当前环境：Windows 正式包，保存后立即写入系统任务。", _label);
+#else
+            GUILayout.Label("当前环境：Editor / 非 Windows 包，只保存配置，不写系统任务。", _label);
+#endif
+            GUILayout.Space(6);
+
+            DrawToggle("启用夜间自动休眠/开机", ref _nightPowerEnabled);
+            _nightHibernateHHmm = LabeledField("休眠时间 HH:mm", _nightHibernateHHmm);
+            _nightWakeHHmm = LabeledField("开机时间 HH:mm", _nightWakeHHmm);
+
+            GUILayout.Space(6);
+            if (GUILayout.Button("保存并应用到系统", _btn, GUILayout.Height(48)))
+                ApplyNightPowerSettings();
+
+            if (!string.IsNullOrEmpty(_nightPowerStatus))
+                GUILayout.Label("状态：" + _nightPowerStatus, _label);
+        }
+
+        void ApplyNightPowerSettings()
+        {
+            bool ok = WindowsNightPowerSchedule.Apply(
+                _nightPowerEnabled,
+                _nightHibernateHHmm,
+                _nightWakeHHmm,
+                out string message);
+            _nightPowerStatus = message ?? "";
+            _status = message ?? "";
+            if (ok)
+            {
+                WindowsNightPowerSchedule.Status st = WindowsNightPowerSchedule.Load();
+                _nightPowerEnabled = st.enabled;
+                _nightHibernateHHmm = st.hibernateHHmm;
+                _nightWakeHHmm = st.wakeHHmm;
+            }
+
+            ShowAlert(ok ? "夜间电源已保存" : "夜间电源保存失败", message ?? "");
+            Debug.Log("[NightPower] " + (ok ? "OK " : "FAIL ") + message);
         }
 
         void DrawIpsTagParams(UwbRuntime runtime)
@@ -615,7 +689,10 @@ namespace LetsPiu.Character.Uwb
                     _scroll = Vector2.zero;
                     _confirmClearRegister = false;
                     if (i == SystemTabIndex)
+                    {
                         _status = "";
+                        LoadNightPowerUi();
+                    }
                     else if (i == SimTabIndex)
                     {
                         _status = "仿真：选择日志后点底部「开始」";

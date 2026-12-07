@@ -1,0 +1,30 @@
+方式一：上电自动开机卡 + 定时插座（软件先软关机，防止突然断电）
+方式二：上电自动开机卡 + 定时休眠/开机（推荐，本项目采用）
+
+【方式二：由 ScoreCardUWB 系统设置面板配置】
+在 UWB 设置面板 →「系统设置」→「夜间自动休眠 / 开机」：
+- 勾选启用，填写休眠时间、开机时间（默认 23:00 → 09:00）
+- 点「保存并应用到系统」
+
+应用后会写入 Windows 计划任务（与人工测试同一机制）：
+1) ScoreCardUWB-NightHibernate
+   每天休眠时刻执行 shutdown /h
+2) ScoreCardUWB-MorningWake
+   每天开机时刻触发，WakeToRun=true，从休眠唤醒
+3) ScoreCardUWB-NightGuard
+   每 5 分钟检查一次；若仍在「休眠～开机」时间窗内则再次休眠
+   （处理意外唤醒：网卡/键鼠等）。守护脚本会先等约 2 分钟再判断。
+
+配置保存在本机 PlayerPrefs；正式 Windows 包才会写系统任务。
+程序首次启动会在后台自动按默认 23:00→09:00 启用并写入任务（不阻塞界面；只成功一次）。
+之后改时间或关闭以面板为准，不会被再次覆盖。
+关闭开关并保存时，会卸载上述三个任务。
+
+守护脚本与日志：
+  C:\ProgramData\ScoreCard\night-power-guard.ps1
+  C:\ProgramData\ScoreCard\night-power-guard.log
+
+注意：
+- Realtek 魔术包 WOL 仍可用于人工远程唤醒；若唤醒时仍处在夜间窗口内，NightGuard 会再次休眠。
+- 不要用 ForceAutoLogon=1 解决 RDP 退出后回桌面问题；用装机脚本里的 RdpReturnToConsole（tscon）。
+- 装机脚本不写死 23:00/09:00，由各门店在设置面板自行配置。

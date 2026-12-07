@@ -1,12 +1,12 @@
-﻿# 按《Windows 远程桌面配置指南》一次性做完三件事，可重复执行。
+﻿# 按《Windows 远程桌面配置指南》一次性做完，可重复执行。
 # 1. 开启远程桌面（3389，服务开机自启，放行防火墙）
 # 2. 用本脚本同目录的 OpenSSH-Win64-v9.5.0.0.msi 安装 sshd
-# 3. 创建 rdpuser（密码与指南一致），可远程桌面，也可 SSH
+# 3. 给现有的本地 Administrator 设置密码，并让开机直接进入该账户桌面。不新建账户。
+# 4. RDP 断开后自动把会话 tscon 回本机控制台，避免卡在登录界面。
 # 双击同目录的 setup-rdp-ssh.bat 即可，bat 会申请管理员权限。
 
 $ErrorActionPreference = 'Stop'
 
-$UserName = 'rdpuser'
 $Password = 'Wogemu2022'
 $MsiName = 'OpenSSH-Win64-v9.5.0.0.msi'
 
@@ -25,7 +25,7 @@ if ($edition -match 'Home|^Core') {
     throw "当前版本是 $edition。家庭版不能当远程桌面服务端，需要专业版或企业版。"
 }
 
-Write-Step '1/3 开启远程桌面'
+Write-Step '1/4 开启远程桌面'
 Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -Value 0
 $policyKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
 if (Test-Path $policyKey) {
@@ -50,7 +50,7 @@ Get-NetConnectionProfile | Where-Object { $_.NetworkCategory -eq 'Public' } | Fo
     }
 }
 
-Write-Step '2/3 安装 OpenSSH'
+Write-Step '2/4 安装 OpenSSH'
 $sshd = Get-Service sshd -ErrorAction SilentlyContinue
 if ($sshd) {
     Write-Host 'sshd 服务已存在，跳过安装'
@@ -96,30 +96,118 @@ if (-not (Test-Path 'HKLM:\SOFTWARE\OpenSSH')) {
 }
 New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -PropertyType String -Force | Out-Null
 
-Write-Step '3/3 创建 rdpuser'
-$secure = ConvertTo-SecureString $Password -AsPlainText -Force
-$existing = Get-LocalUser -Name $UserName -ErrorAction SilentlyContinue
-if (-not $existing) {
-    New-LocalUser -Name $UserName -Password $secure -FullName '远程桌面专用' -Description 'RDP and SSH' -PasswordNeverExpires -AccountNeverExpires | Out-Null
-    Write-Host "已创建 $UserName"
-} else {
-    Set-LocalUser -Name $UserName -Password $secure -PasswordNeverExpires $true
-    if (-not $existing.Enabled) { Enable-LocalUser -Name $UserName }
-    Write-Host "$UserName 已存在，密码已同步为指南中的密码，并设为永不过期"
-}
-& net.exe user $UserName /expires:never | Out-Null
+Write-Step '3/4 设置本地 Administrator 密码'
+$admin = Get-LocalUser | Where-Object { $_.SID.Value.EndsWith('-500') } | Select-Object -First 1
+if (-not $admin) { throw '找不到内置本地 Administrator（SID 以 -500 结尾的账户）' }
 
-foreach ($group in @('Administrators', 'Remote Desktop Users')) {
-    $members = & net.exe localgroup $group
-    $already = $members | Where-Object { $_.Trim() -eq $UserName }
-    if (-not $already) {
-        & net.exe localgroup $group $UserName /add | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "把 $UserName 加入 $group 失败" }
-        Write-Host "已加入 $group"
-    } else {
-        Write-Host "已在 $group 中"
-    }
+$secure = ConvertTo-SecureString $Password -AsPlainText -Force
+Set-LocalUser -Name $admin.Name -Password $secure -PasswordNeverExpires $true
+if (-not $admin.Enabled) {
+    Enable-LocalUser -Name $admin.Name
+    Write-Host "$($admin.Name) 之前是禁用的，已启用"
 }
+# 清掉“下次登录必须改密码”，否则会挡住开机自动登录
+& net.exe user $admin.Name /logonpasswordchg:no | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "清除下次登录必须改密码失败，退出码 $LASTEXITCODE" }
+& net.exe user $admin.Name /expires:never | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "设置账户永不过期失败，退出码 $LASTEXITCODE" }
+Write-Host "已把 $($admin.Name) 的密码设为脚本中的密码，并设为永不过期"
+
+$winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+New-ItemProperty -Path $winlogon -Name AutoAdminLogon -Value '1' -PropertyType String -Force | Out-Null
+New-ItemProperty -Path $winlogon -Name DefaultUserName -Value $admin.Name -PropertyType String -Force | Out-Null
+New-ItemProperty -Path $winlogon -Name DefaultDomainName -Value $env:COMPUTERNAME -PropertyType String -Force | Out-Null
+New-ItemProperty -Path $winlogon -Name DefaultPassword -Value $Password -PropertyType String -Force | Out-Null
+# ForceAutoLogon=1 会导致 Windows App/RDP 连不上（0x5）。开机自动登录靠 AutoAdminLogon 即可；
+# RDP 断开后回桌面靠下面的 tscon 任务，不要改回 1。
+New-ItemProperty -Path $winlogon -Name ForceAutoLogon -Value '0' -PropertyType String -Force | Out-Null
+$personal = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Personalization'
+if (-not (Test-Path $personal)) { New-Item -Path $personal -Force | Out-Null }
+New-ItemProperty -Path $personal -Name NoLockScreen -Value 1 -PropertyType DWord -Force | Out-Null
+New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name DisableCAD -Value 1 -PropertyType DWord -Force | Out-Null
+Write-Host "已设置开机自动登录 $($admin.Name)，并关闭锁屏。重启后直接进入桌面。"
+
+Write-Step '4/4 RDP 断开后自动回到本机桌面'
+$scoreDir = 'C:\ProgramData\ScoreCard'
+if (-not (Test-Path -LiteralPath $scoreDir)) {
+    New-Item -Path $scoreDir -ItemType Directory -Force | Out-Null
+}
+$returnScript = Join-Path $scoreDir 'rdp-return-console.ps1'
+@'
+# RDP 断开后，把已断开的用户会话扔回本机 console，避免卡在登录界面。
+$ErrorActionPreference = 'SilentlyContinue'
+$log = 'C:\ProgramData\ScoreCard\rdp-return-console.log'
+function Write-ReturnLog([string]$msg) {
+    $line = '{0} {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $msg
+    Add-Content -LiteralPath $log -Value $line -ErrorAction SilentlyContinue
+}
+
+Start-Sleep -Seconds 2
+try {
+    $lines = @(& "$env:SystemRoot\System32\qwinsta.exe" 2>&1 | ForEach-Object { "$_" })
+    Write-ReturnLog ('qwinsta | ' + ($lines -join ' || '))
+    foreach ($line in $lines) {
+        if ($line -match 'SESSIONNAME|会话') { continue }
+        $s = $line
+        if ($s.StartsWith('>')) { $s = $s.Substring(1) }
+        if ($s.Length -lt 48) { continue }
+        $sessionName = $s.Substring(0, 19).Trim()
+        $userName = $s.Substring(19, 22).Trim()
+        $idStr = $s.Substring(41, 5).Trim()
+        $state = $s.Substring(46).Trim()
+        if (-not $userName) { continue }
+        if ($idStr -notmatch '^\d+$') { continue }
+        if ($state -notmatch '^(Disc|Disconnected|断开)') { continue }
+        if ($sessionName -eq 'services') { continue }
+        Write-ReturnLog ("tscon id=$idStr user=$userName session=$sessionName state=$state")
+        $p = Start-Process -FilePath "$env:SystemRoot\System32\tscon.exe" -ArgumentList @($idStr, '/dest:console') -Wait -PassThru -WindowStyle Hidden
+        Write-ReturnLog ("tscon exit=$($p.ExitCode)")
+    }
+} catch {
+    Write-ReturnLog ('ERR ' + $_.Exception.Message)
+}
+'@ | Set-Content -LiteralPath $returnScript -Encoding UTF8
+
+$taskName = 'RdpReturnToConsole'
+Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+$taskXml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>RDP 断开后把用户会话 tscon 回本机控制台，避免卡在登录界面</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <EventTrigger>
+      <Enabled>true</Enabled>
+      <Subscription>&lt;QueryList&gt;&lt;Query Id="0" Path="Microsoft-Windows-TerminalServices-LocalSessionManager/Operational"&gt;&lt;Select Path="Microsoft-Windows-TerminalServices-LocalSessionManager/Operational"&gt;*[System[(EventID=24 or EventID=40)]]&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;</Subscription>
+    </EventTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>S-1-5-18</UserId>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <Enabled>true</Enabled>
+    <Hidden>true</Hidden>
+    <ExecutionTimeLimit>PT2M</ExecutionTimeLimit>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "$returnScript"</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+"@
+Register-ScheduledTask -TaskName $taskName -Xml $taskXml -Force | Out-Null
+Write-Host "已安装 $returnScript，并注册计划任务 $taskName（事件 24/40）"
 
 Write-Step '检查结果'
 $listen3389 = $null
@@ -143,7 +231,12 @@ if ($deny -ne 0 -or $term.Status -ne 'Running' -or $ssh.Status -ne 'Running' -or
     throw '有项目未就绪，请看上面的检查结果。'
 }
 
+$returnTask = Get-ScheduledTask -TaskName 'RdpReturnToConsole' -ErrorAction SilentlyContinue
+Write-Host ("RdpReturnToConsole 任务：{0}" -f $(if ($returnTask) { $returnTask.State } else { '未注册' }))
+
 Write-Host ''
 Write-Host '完成。' -ForegroundColor Green
-Write-Host "SSH：ssh $UserName@这台机器的IP    密码 $Password"
-Write-Host '远程桌面：同一密码可用。要看到开机自启的比分牌，请用 Administrator 登录。'
+Write-Host "远程桌面和 SSH 都用 $($admin.Name)，密码 $Password"
+Write-Host "例如：ssh $($admin.Name)@这台机器的IP"
+Write-Host '重启后会自动进入 Administrator 桌面，不用按回车，也不用再输入密码。'
+Write-Host '用 Windows App 远程退出后，会自动把会话接回本机屏幕（无需注销/重启）。'
