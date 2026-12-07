@@ -61,19 +61,7 @@ ShaderVariantCollection:
   - first: {fileID: 4800000, guid: d6dae50ee9e1bfa4db75f19f99355220, type: 3}
     second:
       variants:
-      - keywords: 
-        passType: 0
       - keywords: _OUTPUT_DEPTH
-        passType: 0
-  - first: {fileID: 4800000, guid: 65df88701913c224d95fc554db28381a, type: 3}
-    second:
-      variants:
-      - keywords: 
-        passType: 0
-  - first: {fileID: 4800000, guid: e7857e9d0c934dc4f83f270f8447b006, type: 3}
-    second:
-      variants:
-      - keywords: 
         passType: 0
   - first: {fileID: 4800000, guid: e6e9a19c3678ded42a3bc431ebef7dbd, type: 3}
     second:
@@ -81,6 +69,11 @@ ShaderVariantCollection:
       - keywords: 
         passType: 0
   - first: {fileID: 4800000, guid: 93446b5c5339d4f00b85c159e1159b7c, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: 2b2719848fd35a4438136699825db571, type: 3}
     second:
       variants:
       - keywords: 
@@ -120,11 +113,15 @@ ShaderVariantCollection:
         passType: 8
       - keywords: _ALPHATEST_ON
         passType: 8
+      - keywords: 
+        passType: 13
       - keywords: _ADDITIONAL_LIGHTS _ADDITIONAL_LIGHT_SHADOWS _ALPHATEST_ON _MAIN_LIGHT_SHADOWS_CASCADE
           _SHADOWS_SOFT
         passType: 13
       - keywords: _ADDITIONAL_LIGHTS _ADDITIONAL_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
           _SHADOWS_SOFT
+        passType: 13
+      - keywords: _ALPHATEST_ON
         passType: 13
   - first: {fileID: 4800000, guid: 650dd9526735d5b46b79224bc6e94025, type: 3}
     second:
@@ -135,10 +132,16 @@ ShaderVariantCollection:
       type: 3}
     second:
       variants:
+      - keywords: _DISSOLVETEXTURERADIAL_ON _DISTORTIONENABLED_ON _NOISE01RADIAL_ON
+          _RAMPENABLED_ON
+        passType: 0
       - keywords: _DISTORTIONENABLED_ON _NOISE01RADIAL_ON
         passType: 0
       - keywords: _DISTORTIONENABLED_ON _RAMPENABLED_ON
         passType: 0
+      - keywords: _DISSOLVETEXTURERADIAL_ON _DISTORTIONENABLED_ON _NOISE01RADIAL_ON
+          _RAMPENABLED_ON
+        passType: 8
       - keywords: _DISTORTIONENABLED_ON _NOISE01RADIAL_ON
         passType: 8
       - keywords: _DISTORTIONENABLED_ON _RAMPENABLED_ON
@@ -154,19 +157,25 @@ ShaderVariantCollection:
   - first: {fileID: 4800000, guid: 7184a95c20fc1a441a8815af4c795ccd, type: 3}
     second:
       variants:
-      - keywords: _HOUDINI_VAT_SOFTBODY
+      - keywords: _DISSOLVE _HOUDINI_VAT_SOFTBODY _MASKMAP_ON _NOISEMAP
         passType: 8
-      - keywords: _HOUDINI_VAT_SOFTBODY _MASKMAP_ON
+      - keywords: _HOUDINI_VAT_SOFTBODY
         passType: 8
       - keywords: _ADDITIONAL_LIGHTS _ALPHAPREMULTIPLY_ON _FX_LIGHT_MODE_UNLIT _HOUDINI_VAT_SOFTBODY
         passType: 13
-      - keywords: _ADDITIONAL_LIGHTS _ALPHAPREMULTIPLY_ON _FX_LIGHT_MODE_UNLIT _HOUDINI_VAT_SOFTBODY
-          _MASKMAP_ON
+      - keywords: _ADDITIONAL_LIGHTS _COLORMAPBLEND _DISSOLVE _FX_LIGHT_MODE_UNLIT
+          _HOUDINI_VAT_SOFTBODY _MASKMAP_ON _NOISEMAP
         passType: 13
       - keywords: _ADDITIONAL_LIGHTS _FX_LIGHT_MODE_UNLIT _HOUDINI_VAT_SOFTBODY
         passType: 13
-      - keywords: _ADDITIONAL_LIGHTS _FX_LIGHT_MODE_UNLIT _HOUDINI_VAT_SOFTBODY _MASKMAP_ON
-        passType: 13
+  - first: {fileID: -6465566751694194690, guid: 5a7885114423023499f26bc30faffb88,
+      type: 3}
+    second:
+      variants:
+      - keywords: _RAMPENABLED_ON _RIMMASKENABLED_ON
+        passType: 0
+      - keywords: _RAMPENABLED_ON _RIMMASKENABLED_ON
+        passType: 8
   - first: {fileID: 4800000, guid: 4af179224a0253e429dbed5d26024f1e, type: 3}
     second:
       variants:
@@ -174,6 +183,8 @@ ShaderVariantCollection:
         passType: 8
       - keywords: _ALPHATEST_ON
         passType: 8
+      - keywords: 
+        passType: 13
       - keywords: _ADDITIONAL_LIGHTS _ALPHATEST_ON _EMISSION _MAIN_LIGHT_SHADOWS_CASCADE
         passType: 13
       - keywords: _ADDITIONAL_LIGHTS _ALPHATEST_ON _MAIN_LIGHT_SHADOWS_CASCADE
@@ -182,6 +193,16 @@ ShaderVariantCollection:
         passType: 13
       - keywords: _ADDITIONAL_LIGHTS _MAIN_LIGHT_SHADOWS_CASCADE
         passType: 13
+      - keywords: _ALPHATEST_ON
+        passType: 13
+  - first: {fileID: -6465566751694194690, guid: 29c4798100bc7654d95191789568fd20,
+      type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+      - keywords: 
+        passType: 8
   - first: {fileID: 4800000, guid: f45207aa8f9b2f349a63470c9b6ecf0c, type: 3}
     second:
       variants:
@@ -203,24 +224,23 @@ ShaderVariantCollection:
       variants:
       - keywords: 
         passType: 13
+  - first: {fileID: 4800000, guid: 3afef89dd133d934e88ef4f95a188856, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 8
+      - keywords: 
+        passType: 13
   - first: {fileID: 4800000, guid: 9aded349bc62d2f48b747dd6b5faa660, type: 3}
     second:
       variants:
-      - keywords: _NILOTOON_DISSOLVE _NORMALMAP
-        passType: 0
-      - keywords: _NILOTOON_DISSOLVE _SUNTINT
-        passType: 0
       - keywords: _NORMALMAP
         passType: 0
       - keywords: _SUNTINT
         passType: 0
       - keywords: 
         passType: 8
-      - keywords: _NILOTOON_DISSOLVE
-        passType: 8
       - keywords: 
-        passType: 13
-      - keywords: _NILOTOON_DISSOLVE
         passType: 13
   - first: {fileID: 4800000, guid: e39e2c788036e5244880e561d3f4366d, type: 3}
     second:
@@ -229,6 +249,8 @@ ShaderVariantCollection:
         passType: 0
       - keywords: 
         passType: 8
+      - keywords: 
+        passType: 13
   - first: {fileID: -6465566751694194690, guid: f11b1293c66e20f48ac339d73963cd94,
       type: 3}
     second:
@@ -237,12 +259,15 @@ ShaderVariantCollection:
         passType: 0
       - keywords: _DISTORTIONENABLED_ON _NOISE01RADIAL_ON _RAMPENABLED_ON
         passType: 8
-  - first: {fileID: 4800000, guid: 5765fbf9beb83b446a8403b512952bc4, type: 3}
+  - first: {fileID: -6465566751694194690, guid: d46a737af34f77c41b4a7c0dbb41b062,
+      type: 3}
     second:
       variants:
-      - keywords: 
-        passType: 13
-  - first: {fileID: 4800000, guid: 81e5959b7e122d744a5ab89da00b9679, type: 3}
+      - keywords: _RAMPENABLED_ON
+        passType: 0
+      - keywords: _RAMPENABLED_ON
+        passType: 8
+  - first: {fileID: 4800000, guid: 5765fbf9beb83b446a8403b512952bc4, type: 3}
     second:
       variants:
       - keywords: 
@@ -288,6 +313,11 @@ ShaderVariantCollection:
       variants:
       - keywords: 
         passType: 13
+  - first: {fileID: 4800000, guid: 2a4f46052e2e61a4db8b61dde2cdaff0, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
   - first: {fileID: 4800000, guid: 4e7e8c5cf6539d7418e6d3f8169539bc, type: 3}
     second:
       variants:
@@ -309,12 +339,16 @@ ShaderVariantCollection:
       - keywords: _ADDITIONAL_LIGHTS _ADDITIONAL_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
           _RIMEMISSIONENABLED_ON _SHADOWS_SOFT
         passType: 13
+      - keywords: _RIMEMISSIONENABLED_ON
+        passType: 13
   - first: {fileID: 4800000, guid: fee7443962ff48758fc3279a69891896, type: 3}
     second:
       variants:
       - keywords: _AERIALFOG_ON
         passType: 13
       - keywords: _AERIALFOG_ON _ALPHATEST_ON
+        passType: 13
+      - keywords: _ALPHATEST_ON
         passType: 13
   - first: {fileID: 4800000, guid: fe393ace9b354375a9cb14cdbbc28be4, type: 3}
     second:

@@ -1,6 +1,7 @@
 using LetsPiu.Common.Network.Model.ScoreCard;
 using LetsPiu.Main.Common.Scripts;
 using LetsPiu.UI;
+using LetsPiu.UI.ScoreCardRuntime;
 using LetsPiu.UIDefine;
 using UnityEngine;
 
@@ -41,14 +42,23 @@ namespace LetsPiu.UI.UIScript.GamesHallScripts.Common.Logic
             if (!cmd.IsScreenSwitch() && !ScoreCardCommand.IsS3EntrySubCode(cmd.subCode))
                 return;
 
+            // S1～S4 只要带了 modeType 就更新当前模式（不带则沿用），赛前顶栏也跟着切
+            ScoreCardModeSync.TryApplyFromCommand(cmd);
+
             if (UwbPreMatchWaitPanel.IsPreMatchSubCode(cmd.subCode))
             {
+                // 有投屏场次数据时先写入 Hub，赛前面板可取时长等
+                var match = cmd.ToMatchData();
+                if (match != null)
+                    ScoreCardMatchDataHub.Publish(match);
                 UwbPreMatchWaitPanel.OpenIfNeeded();
                 return;
             }
 
             if (UwbPreMatchWaitPanel.IsLeavePreMatchSubCode(cmd.subCode))
             {
+                // S3：倒计时画面先记文档，后边与开赛运镜一起接；当前仍直接关赛前
+                // S4 / BEGIN_PLAY：进入比赛中画面
                 UwbPreMatchWaitPanel.CloseIfOpen();
                 return;
             }

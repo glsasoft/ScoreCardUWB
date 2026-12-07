@@ -338,10 +338,24 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 return;
 
             UwbHudData.UseMock = false;
-            UwbHudData.RedScore = match.TryGetTeamScore(0, out int redScore) ? redScore : 0;
-            UwbHudData.BlueScore = match.TryGetTeamScore(1, out int blueScore) ? blueScore : 0;
-            UwbHudData.RedEliminated = CountDead(match.team1List ?? match.redTeamList);
-            UwbHudData.BlueEliminated = CountDead(match.team2List ?? match.blueTeamList);
+            ScoreCardModeSync.TryApplyFromMatch(match);
+
+            var redList = match.team1List ?? match.redTeamList;
+            var blueList = match.team2List ?? match.blueTeamList;
+            UwbHudData.RedEliminated = CountDead(redList);
+            UwbHudData.BlueEliminated = CountDead(blueList);
+
+            // 歼灭 / 生化等顶栏口径是存活人数，先用同一套数字槽位显示
+            if (ScoreCardModeRegistry.Current.topMetric == ScoreCardTopMetric.Survive)
+            {
+                UwbHudData.RedScore = CountAlive(redList);
+                UwbHudData.BlueScore = CountAlive(blueList);
+            }
+            else
+            {
+                UwbHudData.RedScore = match.TryGetTeamScore(0, out int redScore) ? redScore : 0;
+                UwbHudData.BlueScore = match.TryGetTeamScore(1, out int blueScore) ? blueScore : 0;
+            }
 
             TickRemainSeconds(match);
             TickPlayerStatsHud(match);
@@ -400,6 +414,20 @@ namespace LetsPiu.UI.ScoreCardRuntime
             for (int i = 0; i < list.Count; i++)
             {
                 if (list[i] != null && list[i].blood <= 0)
+                    n++;
+            }
+
+            return n;
+        }
+
+        static int CountAlive(System.Collections.Generic.List<ScoreCardPlayer> list)
+        {
+            if (list == null)
+                return 0;
+            int n = 0;
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (list[i] != null && list[i].blood > 0)
                     n++;
             }
 

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using LetsPiu.Common.Network.Model.ScoreCard;
 using UnityEngine;
 
 namespace LetsPiu.Character.Uwb
@@ -91,6 +92,23 @@ namespace LetsPiu.Character.Uwb
         /// <summary>0=固定人数，1=10/20/40 循环。</summary>
         int _mockRosterMode;
         readonly string[] _mockRosterModeLabels = { "固定人数", "循环 10/20/40" };
+        readonly string[] _mockBattleModeTypes =
+        {
+            ScoreCardGameMode.Score,
+            ScoreCardGameMode.Annihilation,
+            ScoreCardGameMode.SuperCaptain,
+            ScoreCardGameMode.Alliance,
+            ScoreCardGameMode.Zombie,
+            ScoreCardGameMode.Fire,
+            ScoreCardGameMode.Defense,
+            ScoreCardGameMode.SpeedShooting,
+        };
+        readonly string[] _mockBattleModeLabels =
+        {
+            "荣耀积分", "歼灭", "超队长", "联盟",
+            "生化", "火力积分", "攻防积分", "竞速靶场",
+        };
+        int _mockBattleModeIndex;
         string _mockAreaX = "18";
         string _mockAreaY = "10";
         string _delayTotal = "2.5";
@@ -380,13 +398,37 @@ namespace LetsPiu.Character.Uwb
                         _mockAreaY = LabeledField("Area Y(米)", _mockAreaY);
                         GUILayout.Space(8);
                         GUILayout.Label("比分牌战斗 Mock（按模式）", _title);
-                        GUILayout.Label("与定位 Mock 绑定：应用本模式即自动开，离开 Mock 即关。", _label);
-                        string modeLabel = string.IsNullOrEmpty(ScoreCardBattleMockToggle.ActiveModeType)
-                            ? "0(积分)"
+                        GUILayout.Label("与定位 Mock 绑定：应用本 Tab 即自动开，离开 Mock 即关。", _label);
+                        GUILayout.Label("切换后立刻按所选 modeType 重发 S1→赛前 / S4→比赛中。", _label);
+                        SyncMockBattleModeIndexFromActive();
+                        int nextMode = GUILayout.SelectionGrid(
+                            _mockBattleModeIndex, _mockBattleModeLabels, 4, _btn, GUILayout.Height(80));
+                        if (nextMode != _mockBattleModeIndex)
+                        {
+                            _mockBattleModeIndex = nextMode;
+                            string modeType = _mockBattleModeTypes[
+                                Mathf.Clamp(_mockBattleModeIndex, 0, _mockBattleModeTypes.Length - 1)];
+                            ScoreCardBattleMockToggle.SetActiveModeType(modeType);
+                            _status = "已切换 Mock 模式 → " +
+                                      _mockBattleModeLabels[_mockBattleModeIndex] +
+                                      " (modeType=" + modeType + ")";
+                        }
+
+                        string activeType = string.IsNullOrEmpty(ScoreCardBattleMockToggle.ActiveModeType)
+                            ? ScoreCardGameMode.Score
                             : ScoreCardBattleMockToggle.ActiveModeType;
-                        GUILayout.Label("当前模式 modeType=" + modeLabel + "（默认积分；其他模式实现后可切换）", _label);
-                        bool scoreMockOn = ScoreCardBattleMockToggle.IsEnabled != null && ScoreCardBattleMockToggle.IsEnabled();
-                        GUILayout.Label(scoreMockOn ? "状态：已随定位 Mock 启动" : "状态：未启动（应用 Mock 后生效）", _label);
+                        GUILayout.Label(
+                            "当前模式：" + _mockBattleModeLabels[
+                                Mathf.Clamp(_mockBattleModeIndex, 0, _mockBattleModeLabels.Length - 1)] +
+                            "  modeType=" + activeType,
+                            _label);
+                        bool scoreMockOn = ScoreCardBattleMockToggle.IsEnabled != null &&
+                                           ScoreCardBattleMockToggle.IsEnabled();
+                        GUILayout.Label(
+                            scoreMockOn
+                                ? "状态：已随定位 Mock 启动"
+                                : "状态：未启动（点下方「应用」切到 Mock 后生效）",
+                            _label);
                         break;
                 }
 
@@ -973,6 +1015,21 @@ namespace LetsPiu.Character.Uwb
             _delayLookahead = d.correctionLookaheadSec.ToString("0.##", CultureInfo.InvariantCulture);
         }
 
+        void SyncMockBattleModeIndexFromActive()
+        {
+            string active = string.IsNullOrEmpty(ScoreCardBattleMockToggle.ActiveModeType)
+                ? ScoreCardGameMode.Score
+                : ScoreCardBattleMockToggle.ActiveModeType;
+            for (int i = 0; i < _mockBattleModeTypes.Length; i++)
+            {
+                if (_mockBattleModeTypes[i] == active)
+                {
+                    _mockBattleModeIndex = i;
+                    return;
+                }
+            }
+        }
+
         void ApplyAndSave()
         {
             if (IsSystemTab || IsSimTab)
@@ -980,6 +1037,14 @@ namespace LetsPiu.Character.Uwb
 
             var data = BuildDataFromUi();
             data.sourceMode = _modeNames[Mathf.Clamp(_editTab, 0, ModeCount - 1)];
+
+            // 切到 Mock 前先写入所选 modeType，保证启动时就按该模式发 S1/S4
+            if (_editTab == 3)
+            {
+                string modeType = _mockBattleModeTypes[
+                    Mathf.Clamp(_mockBattleModeIndex, 0, _mockBattleModeTypes.Length - 1)];
+                ScoreCardBattleMockToggle.SetActiveModeType(modeType);
+            }
 
             UwbRuntime runtime = FindRuntime();
             if (runtime == null)

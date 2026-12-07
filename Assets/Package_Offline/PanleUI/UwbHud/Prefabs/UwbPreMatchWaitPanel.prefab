@@ -992,6 +992,21 @@ MonoBehaviour:
   m_OpenAudioID: 4
   m_CloseAudioID: 5
   topBar: {fileID: 372622206632144154}
+  victory: {fileID: 0}
+  legendBg: {fileID: 0}
+  victoryFill: {fileID: 21300000, guid: d4868181a35c4cfcbd680d6824658384, type: 3}
+  victoryStroke: {fileID: 21300000, guid: 6152736a13f54d02b1f56de0e82f0d59, type: 3}
+  redSpawnFill: {fileID: 21300000, guid: fe3a5ff829584e26ba4102f1f805fc8e, type: 3}
+  redSpawnStroke: {fileID: 21300000, guid: a268862f0169400e90f6935e83b08ca9, type: 3}
+  redSpawnLine: {fileID: 21300000, guid: 8055887148d34098a1ff1356eea94c4c, type: 3}
+  redSpawnMark: {fileID: 21300000, guid: 40d37450e3c746ce83f1fb802426d53e, type: 3}
+  blueSpawnFill: {fileID: 21300000, guid: 00f5177fd6a94161a30caa072d22ceb6, type: 3}
+  blueSpawnStroke: {fileID: 21300000, guid: 7216c77068af4253b42282236df9a7aa, type: 3}
+  blueSpawnLine: {fileID: 21300000, guid: 07344266908d4834a4e5ca8d0db40a12, type: 3}
+  blueSpawnMark: {fileID: 21300000, guid: b832915f7819436fbecc77c355309cf5, type: 3}
+  allianceTipsBg: {fileID: 21300000, guid: dab8c28bc2d6468984993986b1691855, type: 3}
+  allianceTagPoint: {fileID: 21300000, guid: 3544d951491d4da8804f4714c82c4961, type: 3}
+  stowDuration: 0.45
 --- !u!1001 &7970379387010872604
 PrefabInstance:
   m_ObjectHideFlags: 0

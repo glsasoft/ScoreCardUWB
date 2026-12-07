@@ -68,6 +68,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
             RegisterBuiltins();
             ScoreCardBattleMockToggle.IsEnabled = () => IsRunning;
             ScoreCardBattleMockToggle.SetEnabled = SetBoundEnabled;
+            ScoreCardBattleMockToggle.SetActiveModeTypeAction = SetActiveModeType;
             ScoreCardBattleMockToggle.FlushPending();
         }
 
@@ -78,6 +79,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
             {
                 ScoreCardBattleMockToggle.IsEnabled = null;
                 ScoreCardBattleMockToggle.SetEnabled = null;
+                ScoreCardBattleMockToggle.SetActiveModeTypeAction = null;
                 Current = null;
             }
         }
@@ -131,15 +133,22 @@ namespace LetsPiu.UI.ScoreCardRuntime
             string mode = ActiveModeType;
             if (!_mocks.TryGetValue(mode, out var mock) || mock == null)
             {
-                Debug.LogWarning(
-                    $"[ScoreCardModeMockHost] modeType={mode} 无比分牌 Mock 实现，跳过启动");
-                return;
+                // 其他模式专属 Mock 还没写时，先复用积分战斗流程，但 JSON 里仍打当前 modeType
+                if (!_mocks.TryGetValue(ScoreCardGameMode.Score, out mock) || mock == null)
+                {
+                    Debug.LogWarning(
+                        $"[ScoreCardModeMockHost] modeType={mode} 无比分牌 Mock 实现，跳过启动");
+                    return;
+                }
+
+                Debug.Log(
+                    $"[ScoreCardModeMockHost] modeType={mode} 暂无专属 Mock，复用积分战斗流程发 {mode} 消息");
             }
 
             _running = mock;
             mock.StartMock();
             Debug.Log(
-                $"[ScoreCardModeMockHost] started mode={mode} ({mock.DisplayName}), bound to UWB Mock");
+                $"[ScoreCardModeMockHost] started mode={mode} ({ScoreCardModeRegistry.Get(mode).modeDisplayName}), bound to UWB Mock");
         }
 
         void StopActive()

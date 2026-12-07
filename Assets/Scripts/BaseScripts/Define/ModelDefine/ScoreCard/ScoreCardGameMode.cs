@@ -15,6 +15,9 @@ namespace LetsPiu.Common.Network.Model.ScoreCard
         /// <summary>超级队长模式。</summary>
         public const string SuperCaptain = "7";
 
+        /// <summary>联盟对战。</summary>
+        public const string Alliance = "8";
+
         /// <summary>生化模式。</summary>
         public const string Zombie = "9";
 

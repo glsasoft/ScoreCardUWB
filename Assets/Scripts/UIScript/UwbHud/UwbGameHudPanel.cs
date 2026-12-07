@@ -73,6 +73,24 @@ namespace LetsPiu.UI
         bool m_IntroPlaying;
         Sequence m_IntroSeq;
 
+        /// <summary>
+        /// 从顶栏节点向上找到 UwbHudTopBarRoot；找不到则退回传入节点自身（或父节点）。
+        /// </summary>
+        public static RectTransform ResolveTopBarRoot(Transform from)
+        {
+            Transform t = from;
+            while (t != null)
+            {
+                if (t.name == "UwbHudTopBarRoot")
+                    return t as RectTransform;
+                t = t.parent;
+            }
+
+            if (from != null && from.parent != null)
+                return from.parent as RectTransform;
+            return from as RectTransform;
+        }
+
         public override void OnOpen(object[] args)
         {
             base.OnOpen(args);
@@ -125,6 +143,8 @@ namespace LetsPiu.UI
 
             if (Camera.main != null)
                 Camera.main.cullingMask &= ~uiCamera.cullingMask;
+
+            LetsPiu.Base.AudioListenerGuard.EnsureSingle();
         }
 
         void ReleaseSync()
@@ -244,12 +264,10 @@ namespace LetsPiu.UI
         void EnsureChromeTargets()
         {
             if (topBar != null && m_TopRoot == null)
-            {
-                m_TopRoot = topBar.transform.parent != null
-                            && topBar.transform.parent.name == "UwbHudTopBarRoot"
-                    ? topBar.transform.parent as RectTransform
-                    : topBar.transform as RectTransform;
-            }
+                m_TopRoot = ResolveTopBarRoot(topBar.transform);
+
+            if (m_TopRoot != null && m_TopRoot.GetComponent<UwbModeTopBarHost>() == null)
+                m_TopRoot.gameObject.AddComponent<UwbModeTopBarHost>();
 
             if (bottomBar != null && m_BottomRt == null)
                 m_BottomRt = bottomBar.transform as RectTransform;

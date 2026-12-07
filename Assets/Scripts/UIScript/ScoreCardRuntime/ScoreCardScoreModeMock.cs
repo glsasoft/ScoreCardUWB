@@ -240,21 +240,27 @@ namespace LetsPiu.UI.ScoreCardRuntime
             UwbHudData.BlueEliminated = 0;
             UwbHudData.MatchDurationSeconds = MatchDurationMin * 60f;
             UwbHudData.RemainSeconds = UwbHudData.MatchDurationSeconds;
-            Fire(ScoreCardMockMqtt.BuildPage(ScoreCardSubCode.S1, "{}", withServerTimestamp: true));
-            Debug.Log($"[{LogTag}] pre-match wait {PreMatchWaitSec:0}s roster={roster}");
+            // S1 也带 modeType，与真服投屏一致，赛前就能切到对应模式顶栏
+            _matchStartMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            Fire(ScoreCardMockMqtt.BuildPage(
+                ScoreCardSubCode.S1, BuildBaseData(aliveAll: true, playStatus: 0), withServerTimestamp: true));
+            Debug.Log(
+                $"[{LogTag}] pre-match wait {PreMatchWaitSec:0}s roster={roster} mode={ActiveModeType()}");
             await UniTask.Delay(System.TimeSpan.FromSeconds(PreMatchWaitSec), cancellationToken: ct);
 
             _matchStartMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            Fire(ScoreCardMockMqtt.BuildPage(ScoreCardSubCode.S4, BuildBaseData(aliveAll: true), withServerTimestamp: true));
+            Fire(ScoreCardMockMqtt.BuildPage(
+                ScoreCardSubCode.S4, BuildBaseData(aliveAll: true, playStatus: 1), withServerTimestamp: true));
             Debug.Log(
                 $"[{LogTag}] match begin {MatchDurationMin}min roster={roster} " +
-                $"players={_red.Count}+{_blue.Count} score=0/0");
+                $"players={_red.Count}+{_blue.Count} score=0/0 mode={ActiveModeType()}");
         }
 
         void PushScoreSnapshot()
         {
             // REFRESH_DATA 在 ScoreCardUnity 里是 EVENT（非切屏），只有 S4 是 PAGE
-            Fire(ScoreCardMockMqtt.BuildEvent(ScoreCardSubCode.RefreshData, BuildBaseData(aliveAll: false)));
+            Fire(ScoreCardMockMqtt.BuildEvent(
+                ScoreCardSubCode.RefreshData, BuildBaseData(aliveAll: false, playStatus: 1)));
         }
 
         void AddTeamScore(bool redTeam, int delta)
@@ -588,20 +594,22 @@ namespace LetsPiu.UI.ScoreCardRuntime
         // 字段集合对齐 ScoreCardUnity 的 ScoreCardMatchMockBuilder.BuildBaseDataJson / BuildPlayerJson。
         // 刻意保留 beginTime：Normalizer 只认 beginTime 字符串，缺了倒计时一直 --:--。
         // 开始时间必须固定为本场开局时刻，每次快照取 Now 会让倒计时被反复重置回 5:00
-        string BuildBaseData(bool aliveAll)
+        string BuildBaseData(bool aliveAll, int playStatus = 1)
         {
             string begin = DateTimeOffset.FromUnixTimeMilliseconds(_matchStartMs).LocalDateTime
                 .ToString("yyyy-MM-dd HH:mm:ss");
             var sb = new StringBuilder(4096);
+            string modeType = ActiveModeType();
+            var profile = ScoreCardModeRegistry.Get(modeType);
             sb.Append("{\"baseData\":{");
             sb.Append("\"storeName\":\"6s测试门店\",");
-            sb.Append("\"modeType\":\"").Append(ScoreCardGameMode.Score).Append("\",");
-            sb.Append("\"modeName\":\"积分模式\",");
+            sb.Append("\"modeType\":\"").Append(modeType).Append("\",");
+            sb.Append("\"modeName\":\"").Append(profile.modeDisplayName).Append("\",");
             sb.Append("\"reviveCd\":8,");
-            sb.Append("\"playId\":\"UWB_SCORE_MOCK\",");
+            sb.Append("\"playId\":\"UWB_MODE_MOCK\",");
             sb.Append("\"placeCode\":\"1\",");
-            sb.Append("\"playName\":\"UWB积分Mock\",");
-            sb.Append("\"playStatus\":0,");
+            sb.Append("\"playName\":\"UWB").Append(profile.modeDisplayName).Append("Mock\",");
+            sb.Append("\"playStatus\":").Append(playStatus).Append(',');
             sb.Append("\"beginTime\":\"").Append(begin).Append("\",");
             sb.Append("\"matchDuration\":").Append(MatchDurationMin).Append(',');
             sb.Append("\"team1\":{\"teamType\":0,\"name\":\"红队\",\"score\":").Append(_redScore)
@@ -612,6 +620,13 @@ namespace LetsPiu.UI.ScoreCardRuntime
             AppendPlayers(sb, _blue, "1", aliveAll);
             sb.Append("]}}}");
             return sb.ToString();
+        }
+
+        static string ActiveModeType()
+        {
+            return string.IsNullOrEmpty(ScoreCardModeMockHost.ActiveModeType)
+                ? ScoreCardGameMode.Score
+                : ScoreCardModeMockHost.ActiveModeType;
         }
 
         void AppendPlayers(StringBuilder sb, List<int> ids, string teamType, bool aliveAll)

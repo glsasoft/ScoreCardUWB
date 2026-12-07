@@ -18,6 +18,9 @@ namespace LetsPiu.Character.Uwb
         public static Func<bool> IsEnabled;
         public static Action<bool> SetEnabled;
 
+        /// <summary>UI Host 注册：切换 modeType，若 Mock 已在跑则立刻重开。</summary>
+        public static Action<string> SetActiveModeTypeAction;
+
         static bool? s_Pending;
 
         /// <summary>与定位 Mock 绑定：开定位 Mock 则开当前模式的比分牌 Mock，反之亦然。</summary>
@@ -31,6 +34,20 @@ namespace LetsPiu.Character.Uwb
             }
 
             s_Pending = enabled;
+        }
+
+        /// <summary>切换要比分牌 Mock 的模式。Host 未就绪时只改 ActiveModeType。</summary>
+        public static void SetActiveModeType(string modeType)
+        {
+            if (string.IsNullOrEmpty(modeType))
+                modeType = "0";
+            if (SetActiveModeTypeAction != null)
+            {
+                SetActiveModeTypeAction(modeType);
+                return;
+            }
+
+            ActiveModeType = modeType;
         }
 
         /// <summary>UI 模块注册完回调后补上未消费的开关请求。</summary>

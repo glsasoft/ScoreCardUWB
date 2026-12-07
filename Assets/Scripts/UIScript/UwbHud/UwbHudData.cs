@@ -46,6 +46,12 @@ namespace LetsPiu.UI
         public static string TaskTitle = "任务说明";
         public static string TaskBody = "积分战斗得分，为团队扩大积分优势";
 
+        /// <summary>当前模式 modeType；空表示尚未从消息同步过。</summary>
+        public static string ModeType = "0";
+
+        /// <summary>当前模式显示名，如「荣耀积分」「歼灭模式」。</summary>
+        public static string ModeDisplayName = "荣耀积分";
+
         public static int RedScore;
         public static int BlueScore;
         public static int RedEliminated;
@@ -110,6 +116,10 @@ namespace LetsPiu.UI
             RemainSeconds = -1f;
             MatchDurationSeconds = 300f;
             Phase = UwbHudPhase.Fighting;
+            ModeType = "0";
+            ModeDisplayName = "荣耀积分";
+            TaskTitle = "任务说明";
+            TaskBody = "积分战斗得分，为团队扩大积分优势";
             RosterLayoutEpoch = 0;
             ExpectedRoster = 0;
             s_Stats.Clear();

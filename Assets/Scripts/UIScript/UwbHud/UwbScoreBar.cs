@@ -197,27 +197,45 @@ namespace LetsPiu.UI
             EffectUtility.SetEffectOrder(m_BlueLvUp, baseOrder, renderers);
 
             // 保证整棵顶栏在 Frame 之后，避免同层兄弟顺序把特效压住
-            if (transform.parent != null && transform.parent.name == "UwbHudTopBarRoot")
-                transform.parent.SetAsLastSibling();
+            Transform topRoot = FindTopBarRoot();
+            if (topRoot != null)
+                topRoot.SetAsLastSibling();
         }
 
         Canvas m_RootCanvas;
 
         void EnsureRootCanvas()
         {
-            if (transform.parent == null || transform.parent.name != "UwbHudTopBarRoot")
+            Transform root = FindTopBarRoot();
+            if (root == null)
             {
                 m_RootCanvas = null;
                 return;
             }
 
-            Transform root = transform.parent;
             m_RootCanvas = root.GetComponent<Canvas>();
             if (m_RootCanvas == null)
                 m_RootCanvas = root.gameObject.AddComponent<Canvas>();
             if (root.GetComponent<UnityEngine.UI.GraphicRaycaster>() == null)
                 root.gameObject.AddComponent<UnityEngine.UI.GraphicRaycaster>();
             m_RootCanvas.overrideSorting = true;
+        }
+
+        static Transform FindTopBarRoot(Transform from)
+        {
+            Transform t = from;
+            while (t != null)
+            {
+                if (t.name == "UwbHudTopBarRoot")
+                    return t;
+                t = t.parent;
+            }
+            return null;
+        }
+
+        Transform FindTopBarRoot()
+        {
+            return FindTopBarRoot(transform);
         }
 
         void ResolveCanvases()
@@ -240,7 +258,7 @@ namespace LetsPiu.UI
                 {
                     string n = t.name;
                     bool isLocalOverlay = n == "FillBg" || n == "TopBar" || n == "UwbHudTopBarRoot"
-                                          || n == "UwbScoreBar";
+                                          || n == "UwbScoreBar" || n == "ScoreModeTopBar";
                     if (!isLocalOverlay)
                     {
                         panel = c;

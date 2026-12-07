@@ -1,0 +1,118 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: VFX_Zombie_HP_Red_010
+  m_Shader: {fileID: 4800000, guid: 2f7eee9daf60f9c46a47357b0f46cf6a, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords:
+  - _FRESNEL_ON_ON
+  - _FRONTPARALLAX_ON_ON
+  - _USEBOUNDDISTORTMAP_ON_ON
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 0
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: 3000
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _BackMap:
+        m_Texture: {fileID: 2800000, guid: 04a40b50e9e63ed43af8af28f2ba4f86, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _BoundDistortMap:
+        m_Texture: {fileID: 2800000, guid: fd5160c546c4f9449a5708faddd6591c, type: 3}
+        m_Scale: {x: 2, y: 2}
+        m_Offset: {x: 0, y: 0}
+    - _FrontMap:
+        m_Texture: {fileID: 2800000, guid: 637a9833e55f54d459ab7375f783a53a, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _FrontMap1:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _ParallaxMap:
+        m_Texture: {fileID: 2800000, guid: 04a40b50e9e63ed43af8af28f2ba4f86, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _TextureSample0:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 2.71, y: 2.56}
+        m_Offset: {x: 0, y: 0}
+    - _texcoord:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - unity_Lightmaps:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - unity_LightmapsInd:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - unity_ShadowMasks:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _AlphaClip: 1
+    - _BackFrontDis: 0.17
+    - _BackMapTiling: 1.79
+    - _BoundClipInvert: 0
+    - _BoundClipValue: 0.7
+    - _BoundClipValueAdjust: 3.6
+    - _BoundDistortContrast: 0
+    - _BoundDistortMapContrast: 0.2
+    - _BoundDistortMapValue: 3.6
+    - _BoundHeight: 0.401
+    - _BoundRotation: 150
+    - _BoundSpeed: 2.15
+    - _BoundTiling: 7.98
+    - _ClipValue: 0.436
+    - _Cutoff: 0.001
+    - _Float0: 2.72
+    - _Float1: 0.25
+    - _Float3: 9.49
+    - _FresnelPower: 4.23
+    - _FresnelScale: 1.38
+    - _Fresnel_ON: 1
+    - _FrontBackDis: 10
+    - _FrontMapHeight: 0.05
+    - _FrontMapScale: 0.24
+    - _FrontMapTiling: 2.28
+    - _FrontParallax_ON: 1
+    - _ParallaxHeight: 2.55
+    - _ParallaxScale: 0.69
+    - _QueueControl: 1
+    - _QueueOffset: 0
+    - _ReceiveShadows: 1
+    - _Rotation: 0.42
+    - _TessEdgeLength: 16
+    - _TessMax: 25
+    - _TessMaxDisp: 25
+    - _TessMin: 10
+    - _TessPhongStrength: 0.5
+    - _TessValue: 16
+    - _UseBoundDistortMap_ON: 1
+    m_Colors:
+    - _BackColor: {r: 6.8831816, g: 1.5709227, b: 0, a: 0}
+    - _BoundDistortMapSpeed: {r: -0.18, g: 0.16, b: 0, a: 0}
+    - _EmissionColor: {r: 1, g: 1, b: 1, a: 1}
+    - _FresnelColor: {r: 5.992157, g: 0.80756944, b: 0, a: 0}
+    - _FrontColor: {r: 44.07547, g: 7.11257, b: 0, a: 0}
+    - _ParallaxColor: {r: 2, g: 0.24673358, b: 0.073298454, a: 0.19215687}
+    - _TexSpeed: {r: -0.02, g: -0.02, b: 0, a: 0}
+  m_BuildTextureStacks: []

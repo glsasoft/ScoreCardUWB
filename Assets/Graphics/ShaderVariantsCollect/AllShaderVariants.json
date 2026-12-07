@@ -1,6 +1,6 @@
 {
-    "ShaderTotalCount": 46,
-    "VariantTotalCount": 91,
+    "ShaderTotalCount": 49,
+    "VariantTotalCount": 101,
     "ShaderVariantInfos": [
         {
             "AssetPath": "Assets/Art/Shaders/Character/Dead_Ghost_Dissolve.shader",
@@ -24,25 +24,11 @@
         {
             "AssetPath": "Assets/Art/Shaders/Character/XHHYCharacterUrp_Body.shader",
             "ShaderName": "Universal Render Pipeline/NiloToon/XHHY_CharacterURP_Body",
-            "ShaderVariantCount": 8,
+            "ShaderVariantCount": 4,
             "ShaderVariantElements": [
                 {
                     "PassType": 0,
                     "Keywords": [
-                        "_NILOTOON_DISSOLVE",
-                        "_NORMALMAP"
-                    ]
-                },
-                {
-                    "PassType": 0,
-                    "Keywords": [
-                        "_NILOTOON_DISSOLVE",
-                        "_SUNTINT"
-                    ]
-                },
-                {
-                    "PassType": 0,
-                    "Keywords": [
                         "_NORMALMAP"
                     ]
                 },
@@ -59,21 +45,9 @@
                     ]
                 },
                 {
-                    "PassType": 13,
-                    "Keywords": [
-                        "_NILOTOON_DISSOLVE"
-                    ]
-                },
-                {
                     "PassType": 8,
                     "Keywords": [
                         ""
-                    ]
-                },
-                {
-                    "PassType": 8,
-                    "Keywords": [
-                        "_NILOTOON_DISSOLVE"
                     ]
                 }
             ]
@@ -81,10 +55,16 @@
         {
             "AssetPath": "Assets/Art/Shaders/Character/XHHYCharacterUrp_Eye.shader",
             "ShaderName": "Universal Render Pipeline/NiloToon/XHHY_CharacterURP_Eye",
-            "ShaderVariantCount": 2,
+            "ShaderVariantCount": 3,
             "ShaderVariantElements": [
                 {
                     "PassType": 0,
+                    "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 13,
                     "Keywords": [
                         ""
                     ]
@@ -204,7 +184,7 @@
         {
             "AssetPath": "Assets/Art/Shaders/Scene/GLSA_Scene_EnvUnlit.shader",
             "ShaderName": "GLSA/Scene/EnvUnlit",
-            "ShaderVariantCount": 2,
+            "ShaderVariantCount": 3,
             "ShaderVariantElements": [
                 {
                     "PassType": 13,
@@ -216,6 +196,12 @@
                     "PassType": 13,
                     "Keywords": [
                         "_AERIALFOG_ON",
+                        "_ALPHATEST_ON"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
                         "_ALPHATEST_ON"
                     ]
                 }
@@ -237,8 +223,14 @@
         {
             "AssetPath": "Assets/Art/Shaders/Scene/GLSA_ScenePBR_DXT5nm.shader",
             "ShaderName": "GLSA/Scene/PBR_EnvStandard",
-            "ShaderVariantCount": 4,
+            "ShaderVariantCount": 6,
             "ShaderVariantElements": [
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        ""
+                    ]
+                },
                 {
                     "PassType": 13,
                     "Keywords": [
@@ -256,6 +248,12 @@
                         "_ALPHATEST_ON",
                         "_MAIN_LIGHT_SHADOWS_CASCADE",
                         "_SHADOWS_SOFT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "_ALPHATEST_ON"
                     ]
                 },
                 {
@@ -275,11 +273,17 @@
         {
             "AssetPath": "Assets/Art/Shaders/Scene/Lit_Piu_TEST.shader",
             "ShaderName": "Piu/Lit_Piu_TEST",
-            "ShaderVariantCount": 6,
+            "ShaderVariantCount": 8,
             "ShaderVariantElements": [
                 {
                     "PassType": 13,
                     "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
                         "_ADDITIONAL_LIGHTS",
                         "_MAIN_LIGHT_SHADOWS_CASCADE"
                     ]
@@ -307,6 +311,12 @@
                         "_ALPHATEST_ON",
                         "_EMISSION",
                         "_MAIN_LIGHT_SHADOWS_CASCADE"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "_ALPHATEST_ON"
                     ]
                 },
                 {
@@ -364,12 +374,18 @@
             ]
         },
         {
-            "AssetPath": "Assets/Art/UIAtlas/ui.shader",
-            "ShaderName": "GLSA/UI/HealthBarBillboard",
-            "ShaderVariantCount": 1,
+            "AssetPath": "Assets/Effect/shader/ASE/多功能材质_URP.shader",
+            "ShaderName": "URP/多功能材质_URP",
+            "ShaderVariantCount": 2,
             "ShaderVariantElements": [
                 {
                     "PassType": 13,
+                    "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 8,
                     "Keywords": [
                         ""
                     ]
@@ -427,7 +443,7 @@
         {
             "AssetPath": "Assets/Effect/shader/ShaderGraph/Fernel.shadergraph",
             "ShaderName": "ShaderGraph/Fernel",
-            "ShaderVariantCount": 2,
+            "ShaderVariantCount": 3,
             "ShaderVariantElements": [
                 {
                     "PassType": 13,
@@ -440,9 +456,34 @@
                     ]
                 },
                 {
+                    "PassType": 13,
+                    "Keywords": [
+                        "_RIMEMISSIONENABLED_ON"
+                    ]
+                },
+                {
                     "PassType": 8,
                     "Keywords": [
                         "_RIMEMISSIONENABLED_ON"
+                    ]
+                }
+            ]
+        },
+        {
+            "AssetPath": "Assets/Effect/shader/ShaderGraph/Fx_Shoot&Hit_Particle_apb.shadergraph",
+            "ShaderName": "ShaderGraph/Fx_Shoot&Hit_Particle_apb",
+            "ShaderVariantCount": 2,
+            "ShaderVariantElements": [
+                {
+                    "PassType": 0,
+                    "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 8,
+                    "Keywords": [
+                        ""
                     ]
                 }
             ]
@@ -456,6 +497,27 @@
                     "PassType": 13,
                     "Keywords": [
                         "_FILL_OVERLAY_USE_GUIDES"
+                    ]
+                }
+            ]
+        },
+        {
+            "AssetPath": "Assets/Effect/shader/ShaderGraph/模型_Depth.shadergraph",
+            "ShaderName": "ShaderGraph/模型_Depth",
+            "ShaderVariantCount": 2,
+            "ShaderVariantElements": [
+                {
+                    "PassType": 0,
+                    "Keywords": [
+                        "_RAMPENABLED_ON",
+                        "_RIMMASKENABLED_ON"
+                    ]
+                },
+                {
+                    "PassType": 8,
+                    "Keywords": [
+                        "_RAMPENABLED_ON",
+                        "_RIMMASKENABLED_ON"
                     ]
                 }
             ]
@@ -503,6 +565,25 @@
             ]
         },
         {
+            "AssetPath": "Assets/Effect/shader/ShaderGraph/溶解云.shadergraph",
+            "ShaderName": "ShaderGraph/溶解云",
+            "ShaderVariantCount": 2,
+            "ShaderVariantElements": [
+                {
+                    "PassType": 0,
+                    "Keywords": [
+                        "_RAMPENABLED_ON"
+                    ]
+                },
+                {
+                    "PassType": 8,
+                    "Keywords": [
+                        "_RAMPENABLED_ON"
+                    ]
+                }
+            ]
+        },
+        {
             "AssetPath": "Assets/Effect/shader/ShaderGraph/溶解粒子.shadergraph",
             "ShaderName": "ShaderGraph/溶解粒子",
             "ShaderVariantCount": 2,
@@ -524,8 +605,17 @@
         {
             "AssetPath": "Assets/Effect/shader/ShaderGraph/通用测试.shadergraph",
             "ShaderName": "ShaderGraph/通用测试",
-            "ShaderVariantCount": 4,
+            "ShaderVariantCount": 6,
             "ShaderVariantElements": [
+                {
+                    "PassType": 0,
+                    "Keywords": [
+                        "_DISSOLVETEXTURERADIAL_ON",
+                        "_DISTORTIONENABLED_ON",
+                        "_NOISE01RADIAL_ON",
+                        "_RAMPENABLED_ON"
+                    ]
+                },
                 {
                     "PassType": 0,
                     "Keywords": [
@@ -537,6 +627,15 @@
                     "PassType": 0,
                     "Keywords": [
                         "_DISTORTIONENABLED_ON",
+                        "_RAMPENABLED_ON"
+                    ]
+                },
+                {
+                    "PassType": 8,
+                    "Keywords": [
+                        "_DISSOLVETEXTURERADIAL_ON",
+                        "_DISTORTIONENABLED_ON",
+                        "_NOISE01RADIAL_ON",
                         "_RAMPENABLED_ON"
                     ]
                 },
@@ -589,6 +688,19 @@
             ]
         },
         {
+            "AssetPath": "Assets/Graphics/RenderFeature/AerialFog/AerialFog.shader",
+            "ShaderName": "Piu/AerialFog",
+            "ShaderVariantCount": 1,
+            "ShaderVariantElements": [
+                {
+                    "PassType": 0,
+                    "Keywords": [
+                        ""
+                    ]
+                }
+            ]
+        },
+        {
             "AssetPath": "Assets/Graphics/RenderFeature/SwapABRenderFeature/PiuFinalBlit.shader",
             "ShaderName": "PostProcessingTemplate/PiuFinalBlit",
             "ShaderVariantCount": 1,
@@ -608,6 +720,19 @@
             "ShaderVariantElements": [
                 {
                     "PassType": 13,
+                    "Keywords": [
+                        ""
+                    ]
+                }
+            ]
+        },
+        {
+            "AssetPath": "Assets/TextMesh Pro/Resources/Fonts & Materials/Shaders/TMP_SDF_WorldUV.shader",
+            "ShaderName": "TextMeshPro/Distance Field World UV",
+            "ShaderVariantCount": 1,
+            "ShaderVariantElements": [
+                {
+                    "PassType": 0,
                     "Keywords": [
                         ""
                     ]
@@ -672,32 +797,6 @@
             ]
         },
         {
-            "AssetPath": "Packages/com.unity.render-pipelines.universal/Shaders/PostProcessing/LutBuilderLdr.shader",
-            "ShaderName": "Hidden/Universal Render Pipeline/LutBuilderLdr",
-            "ShaderVariantCount": 1,
-            "ShaderVariantElements": [
-                {
-                    "PassType": 0,
-                    "Keywords": [
-                        ""
-                    ]
-                }
-            ]
-        },
-        {
-            "AssetPath": "Packages/com.unity.render-pipelines.universal/Shaders/PostProcessing/UberPost.shader",
-            "ShaderName": "Hidden/Universal Render Pipeline/UberPost",
-            "ShaderVariantCount": 1,
-            "ShaderVariantElements": [
-                {
-                    "PassType": 0,
-                    "Keywords": [
-                        ""
-                    ]
-                }
-            ]
-        },
-        {
             "AssetPath": "Packages/com.unity.render-pipelines.universal/Shaders/Unlit.shader",
             "ShaderName": "Universal Render Pipeline/Unlit",
             "ShaderVariantCount": 1,
@@ -713,14 +812,8 @@
         {
             "AssetPath": "Packages/com.unity.render-pipelines.universal/Shaders/Utils/CopyDepth.shader",
             "ShaderName": "Hidden/Universal Render Pipeline/CopyDepth",
-            "ShaderVariantCount": 2,
+            "ShaderVariantCount": 1,
             "ShaderVariantElements": [
-                {
-                    "PassType": 0,
-                    "Keywords": [
-                        ""
-                    ]
-                },
                 {
                     "PassType": 0,
                     "Keywords": [
@@ -758,7 +851,7 @@
         {
             "AssetPath": "Packages/com.xuanxuan.nb.fx/NBShaders/Shader/ParticleBase.shader",
             "ShaderName": "Effects/NBShader(Legacy)",
-            "ShaderVariantCount": 6,
+            "ShaderVariantCount": 5,
             "ShaderVariantElements": [
                 {
                     "PassType": 13,
@@ -781,32 +874,27 @@
                     "PassType": 13,
                     "Keywords": [
                         "_ADDITIONAL_LIGHTS",
+                        "_COLORMAPBLEND",
+                        "_DISSOLVE",
                         "_FX_LIGHT_MODE_UNLIT",
                         "_HOUDINI_VAT_SOFTBODY",
-                        "_MASKMAP_ON"
+                        "_MASKMAP_ON",
+                        "_NOISEMAP"
                     ]
                 },
                 {
-                    "PassType": 13,
+                    "PassType": 8,
                     "Keywords": [
-                        "_ADDITIONAL_LIGHTS",
-                        "_ALPHAPREMULTIPLY_ON",
-                        "_FX_LIGHT_MODE_UNLIT",
+                        "_DISSOLVE",
                         "_HOUDINI_VAT_SOFTBODY",
-                        "_MASKMAP_ON"
+                        "_MASKMAP_ON",
+                        "_NOISEMAP"
                     ]
                 },
                 {
                     "PassType": 8,
                     "Keywords": [
                         "_HOUDINI_VAT_SOFTBODY"
-                    ]
-                },
-                {
-                    "PassType": 8,
-                    "Keywords": [
-                        "_HOUDINI_VAT_SOFTBODY",
-                        "_MASKMAP_ON"
                     ]
                 }
             ]

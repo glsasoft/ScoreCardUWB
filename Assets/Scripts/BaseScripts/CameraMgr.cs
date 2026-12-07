@@ -26,6 +26,7 @@ namespace LetsPiu.Base
             m_MainCameara = Camera.main;
             m_CharacterCamera = m_MainCameara.transform.Find("CharacterCamera")?.GetComponent<Camera>();
             m_EffectRoot = m_MainCameara.transform.Find("EffectRoot");
+            AudioListenerGuard.EnsureSingle();
         }
     }
 }
