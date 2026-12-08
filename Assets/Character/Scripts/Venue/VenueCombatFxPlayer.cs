@@ -103,12 +103,9 @@ namespace LetsPiu.Character
                     ClearBuff(targetId);
                     break;
                 case "Revive":
-                    PlayAtPlayer(actorId, "Attack/Man/VFX_UWB_2.5DView_Attack_Reborn");
-                    // Reborn 预制体只是 0.2 大小的碎块，镜头拉远后几乎看不见，叠加回血光环让复活可见
-                    PlayAtPlayer(actorId, "Buff/VFX_UWB_2.5DView_BUFF_Heling");
+                    // 复活特效只在己方复活区地板上播，同队短时间内多人复活只播一次；玩家脚下什么都不播
+                    PlayRebornAtRespawn(actorId, venueTeam);
                     TryToggleChild(actorId, "VFX_UWB_2.5DView_Attack_Dead", false);
-                    TryToggleChild(actorId, "VFX_UWB_2.5DView_Attack_Reborn", true);
-                    StartCoroutine(DisableChildLater(actorId, "VFX_UWB_2.5DView_Attack_Reborn", FxLifetime));
                     break;
                 case "BuffRed":
                     SetBuff(actorId, true);
@@ -264,6 +261,59 @@ namespace LetsPiu.Character
             if (playerId <= 0 || !TryFindView(playerId, out VenuePlayerView view))
                 return;
             SpawnFx(relativePath, view.transform.position, view.transform, null);
+        }
+
+        [ContextMenu("测试：红队复活区特效")]
+        void TestRebornRed() { _rebornLastTime[1] = -100f; HandleCue("Revive", 0, 0, 1); }
+
+        [ContextMenu("测试：蓝队复活区特效")]
+        void TestRebornBlue() { _rebornLastTime[0] = -100f; HandleCue("Revive", 0, 0, 0); }
+
+        const float RebornMergeWindowSeconds = 0.5f;
+
+        // 复活区中心相对对应大炮的世界偏移（大炮在地图角落外，复活区在场内）
+        [Header("复活区特效（运行时可在 Inspector 里改，点测试菜单立刻看效果）")]
+        [Tooltip("红队复活区中心 = 红炮世界位置 + 此偏移（只改 X、Z）")]
+        public Vector3 redZoneOffset = new Vector3(-7.4f, 0f, -3f);
+        [Tooltip("蓝队复活区中心 = 蓝炮世界位置 + 此偏移（只改 X、Z）")]
+        public Vector3 blueZoneOffset = new Vector3(8f, 0f, 5f);
+        public float zoneFxScale = 4f;
+
+        readonly float[] _rebornLastTime = { -100f, -100f };
+
+        // 复活区平面特效：固定在复活区地板上，不跟随玩家；按复活者离哪个大炮近来选区，同区短时间内只播一次
+        void PlayRebornAtRespawn(int actorId, int venueTeam)
+        {
+            GameObject cannonRed = GameObject.Find("Cannon_Red");
+            GameObject cannonBlue = GameObject.Find("Cannon_Blue");
+            Transform redSkin = cannonRed != null ? cannonRed.transform.Find("Cannon_Skin") : null;
+            Transform blueSkin = cannonBlue != null ? cannonBlue.transform.Find("Cannon_Skin") : null;
+
+            bool isRed = venueTeam != 0;
+            if (redSkin != null && blueSkin != null && TryFindView(actorId, out VenuePlayerView view))
+            {
+                Vector3 p = view.transform.position;
+                isRed = (p - redSkin.position).sqrMagnitude <= (p - blueSkin.position).sqrMagnitude;
+            }
+
+            int idx = isRed ? 1 : 0;
+            if (Time.unscaledTime - _rebornLastTime[idx] < RebornMergeWindowSeconds)
+                return;
+            _rebornLastTime[idx] = Time.unscaledTime;
+
+            Transform skin = isRed ? redSkin : blueSkin;
+            Vector3 world = (skin != null ? skin.position : ResolveCannonWorld(isRed ? 1 : 0))
+                            + (isRed ? redZoneOffset : blueZoneOffset);
+            GameObject prefab = ResolvePrefab("Buff/VFX_UWB_2.5DView_BUFF_Heling");
+            if (prefab == null)
+                return;
+            Debug.Log($"[复活区特效] {(isRed ? "红" : "蓝")}队 世界坐标={world} 偏移={(isRed ? redZoneOffset : blueZoneOffset)} 缩放={zoneFxScale}");
+            GameObject go = Instantiate(prefab);
+            go.name = prefab.name + "_Respawn";
+            go.transform.position = world + Vector3.up * 0.1f;
+            go.transform.localScale = Vector3.one * zoneFxScale;
+            go.SetActive(true);
+            Destroy(go, FxLifetime);
         }
 
         void PlayAtCannon(int venueTeam, string relativePath)

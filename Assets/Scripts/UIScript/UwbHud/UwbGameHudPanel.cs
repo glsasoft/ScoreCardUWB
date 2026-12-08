@@ -282,6 +282,7 @@ namespace LetsPiu.UI
                 m_TopRoot.gameObject.AddComponent<UwbModeTopBarHost>();
 
             EnsureKillFeed();
+            UwbHighlightHost.EnsureOn(transform);
 
             if (bottomBar != null && m_BottomRt == null)
                 m_BottomRt = bottomBar.transform as RectTransform;

@@ -36,7 +36,7 @@ namespace LetsPiu.UI
             ApplyCurrentMode(force: true);
         }
 
-        const float TaskBarDrop = 110f;
+        const float TaskBarDrop = 50f;
 
         /// <summary>任务说明条在各模式顶栏下方，统一下移避免和模式条重叠。</summary>
         void DropTaskBar()

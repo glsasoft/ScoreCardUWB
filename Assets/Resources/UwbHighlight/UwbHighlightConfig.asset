@@ -1,0 +1,27 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 17f1f784ad77d46d0bca29aacf9f1819, type: 3}
+  m_Name: UwbHighlightConfig
+  m_EditorClassIdentifier: 
+  firstBloodVfx: {fileID: 2501714264413940435, guid: 4b41cf265730c174492b0d0b3dbdb70e,
+    type: 3}
+  comboVfx:
+  - {fileID: 5877497895632155004, guid: a82e6c7df24c3574d9aab9a0ff2b9134, type: 3}
+  - {fileID: 6934177492214898920, guid: 1809dbe25d689334b850014bbe3af1aa, type: 3}
+  - {fileID: 2312059976055807876, guid: 0fa6238d047afd341941c81f355a5188, type: 3}
+  - {fileID: 4570908064063625280, guid: f33bcbf86249aed40b69ac2a569bccd3, type: 3}
+  - {fileID: 7697321934802380470, guid: 29f94fb3cfc09b0428ab90b965f7effb, type: 3}
+  - {fileID: 290789414886469330, guid: 6b86e8fb007b094448ff2ec712049412, type: 3}
+  - {fileID: 314218807621103967, guid: 7697c2d991657334081e2319fb08f137, type: 3}
+  - {fileID: 6663781215685272814, guid: 4610db06348a73644aabd47d1ca2573e, type: 3}
+  - {fileID: 2226021664667004128, guid: ccb13efb70d832f42b970cedbc3432f4, type: 3}
+  - {fileID: 1894188116591209709, guid: 2ff965d95b9721944ad62b87d1667935, type: 3}

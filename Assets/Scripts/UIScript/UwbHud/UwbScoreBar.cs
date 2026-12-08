@@ -65,9 +65,11 @@ namespace LetsPiu.UI
 
             // 比分条整体缩放后，UIParticle 的粒子尺寸会被父节点缩放重复乘一次（实测变成缩放比例的平方），
             // 这里除回去，特效才能和缩放后的进度条等宽。
-            float scale = transform.localScale.x;
-            foreach (UIParticle particle in GetComponentsInChildren<UIParticle>(true))
-                particle.scale3D /= scale;
+            m_Particles = GetComponentsInChildren<UIParticle>(true);
+            m_ParticleBaseScales = new Vector3[m_Particles.Length];
+            for (int i = 0; i < m_Particles.Length; i++)
+                m_ParticleBaseScales[i] = m_Particles[i].scale3D;
+            ApplyParticleScale();
 
             // 分割线特效的尺寸是按 ScoreCardUnity 的画布比例做的（光束长度、宽度、光晕都是绝对大小），
             // 比分条缩小后它会跟着变小，这里先放回原版的世界尺寸，再按 SplitEffectRatio 等比缩小。
@@ -87,6 +89,26 @@ namespace LetsPiu.UI
         {
             EnsureRootCanvas();
             ApplyCanvasOrder(force: true);
+            StartCoroutine(KickEffectsAfterShown());
+        }
+
+        // 比分条一出现时，默认已开着的常态流光（0:0 / 平分）有时没有真正开始模拟，只看得到分割线；
+        // 等 HUD 画出来几帧后把它们关开一次，和比分一变化时的重启效果一样。
+        System.Collections.IEnumerator KickEffectsAfterShown()
+        {
+            for (int i = 0; i < 3; i++)
+                yield return null;
+            RestartIfActive(m_RedNormal);
+            RestartIfActive(m_BlueNormal);
+            RestartIfActive(m_RedHigh);
+            RestartIfActive(m_BlueHigh);
+            RestartIfActive(m_FillEffectRoot);
+        }
+
+        static void RestartIfActive(GameObject go)
+        {
+            if (go != null && go.activeSelf)
+                Restart(go);
         }
 
         /// <summary>顶栏显隐/移入后强制重算特效 Canvas 层级。</summary>
@@ -130,8 +152,26 @@ namespace LetsPiu.UI
             return t != null ? t.GetComponent<T>() : null;
         }
 
+        UIParticle[] m_Particles;
+        Vector3[] m_ParticleBaseScales;
+        float m_AppliedParticleScale;
+
+        // 比分条被布局或分辨率变化重新缩放后，粒子尺寸要跟着重算，否则主流光会变得过大或过小而看不见。
+        void ApplyParticleScale()
+        {
+            float scale = transform.localScale.x;
+            if (m_Particles == null || scale < 0.0001f)
+                return;
+            m_AppliedParticleScale = scale;
+            for (int i = 0; i < m_Particles.Length; i++)
+                if (m_Particles[i] != null)
+                    m_Particles[i].scale3D = m_ParticleBaseScales[i] / scale;
+        }
+
         void LateUpdate()
         {
+            if (!Mathf.Approximately(transform.localScale.x, m_AppliedParticleScale))
+                ApplyParticleScale();
             ApplyCanvasOrder(force: false);
 
             m_LogTimer += Time.unscaledDeltaTime;
@@ -284,28 +324,13 @@ namespace LetsPiu.UI
             if (redScore == m_LastRed && blueScore == m_LastBlue)
                 return;
 
-            if (redScore == 0 && blueScore == 0)
-            {
-                SetActive(m_Split, false);
-                SetActive(m_RedLvUp, false);
-                SetActive(m_BlueLvUp, false);
-                SetActive(m_FillEffectRoot, false);
-                SetActive(m_RedNormal, true);
-                SetActive(m_RedHigh, false);
-                SetActive(m_BlueNormal, true);
-                SetActive(m_BlueHigh, false);
-                SetFill(m_RedFill, -45f, 0f);
-                SetFill(m_BlueFill, -45f, 0f);
-                m_LastRed = redScore;
-                m_LastBlue = blueScore;
-                return;
-            }
-
+            // 0:0 与平分同样显示：左右各一半，主流光和分割线一开始就在
             SetActive(m_Split, true);
             SetActive(m_FillEffectRoot, true);
 
-            float redPercent = (float)redScore / (redScore + blueScore);
-            float bluePercent = (float)blueScore / (redScore + blueScore);
+            int total = redScore + blueScore;
+            float redPercent = total > 0 ? (float)redScore / total : 0.5f;
+            float bluePercent = total > 0 ? (float)blueScore / total : 0.5f;
             float totalWidth = m_RedFill != null ? m_RedFill.rectTransform.sizeDelta.x : 0f;
             float splitX = (redPercent - 0.5f) * totalWidth;
 

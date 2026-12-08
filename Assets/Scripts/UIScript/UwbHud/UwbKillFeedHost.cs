@@ -77,6 +77,7 @@ namespace LetsPiu.UI
             rt.pivot = new Vector2(1f, 1f);
             rt.anchoredPosition = new Vector2(-24f, -120f);
             rt.sizeDelta = new Vector2(460f, 420f);
+            rt.localScale = Vector3.one * 0.5f;
 
             if (container == null)
             {

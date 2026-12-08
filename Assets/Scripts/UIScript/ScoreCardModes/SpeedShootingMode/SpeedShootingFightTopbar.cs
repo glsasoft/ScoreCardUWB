@@ -1,47 +1,88 @@
+using System;
+using LetsPiu.Base.Localization;
 using LetsPiu.Common.Network.Model.ScoreCard;
-using LetsPiu.UI;
 using TMPro;
 using UnityEngine;
 
 namespace LetsPiu.UI.ScoreCardCommon
 {
     /// <summary>
-    /// UWB 精简版竞速顶栏：显示当前选手与倒计时，完整 rangeStatus 逻辑后续补齐。
+    /// 竞速靶场顶部条：S4 左右对称显示当前挑战中玩家名字与倒计时。
     /// </summary>
     public class SpeedShootingFightTopbar : ScoreCardTopBarBase
     {
+        const int TotalMs = 90 * 1000;
+
+        const int RangeStatusChallenging = 2;
+        const int RangeStatusFinished = 3;
+        const int RangeStatusForfeited = 4;
+
+        [SerializeField] TMP_Text titleLeftText;
+        [SerializeField] TMP_Text titleRightText;
         [SerializeField] TMP_Text timeText;
-        [SerializeField] TMP_Text playerNameText;
+
+        long m_ChallengeBeginTimeMs;
+        bool m_CountingDown;
+
+        void Update()
+        {
+            if (!m_CountingDown) return;
+
+            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            RenderTime(ClampRemaining((int)(TotalMs - (nowMs - m_ChallengeBeginTimeMs))));
+        }
 
         public override void ApplyMatchData(ScoreCardMatchData matchData)
         {
-            if (matchData == null)
-                return;
+            var current = matchData?.ResolveRangeDisplayPlayer();
+            if (current == null) return;
 
-            if (timeText != null)
-                ScoreCardMatchCountdown.Attach(gameObject, timeText, matchData, ":");
+            string title = BuildChallengeTitle(current);
+            if (titleLeftText != null) titleLeftText.text = title;
+            if (titleRightText != null) titleRightText.text = title;
 
-            if (playerNameText == null)
-                return;
-
-            var player = ResolveDisplayPlayer(matchData);
-            playerNameText.text = player != null
-                ? (string.IsNullOrEmpty(player.customerName) ? ("#" + player.id) : player.customerName)
-                : string.Empty;
+            ApplyCountdown(current);
         }
 
-        static ScoreCardPlayer ResolveDisplayPlayer(ScoreCardMatchData match)
+        static string BuildChallengeTitle(ScoreCardPlayer player)
         {
-            match.SyncTeamListAliases();
-            var list = match.team1List ?? match.redTeamList ?? match.playerList;
-            if (list == null || list.Count == 0)
-                return null;
-            for (int i = 0; i < list.Count; i++)
+            string name = string.IsNullOrEmpty(player.customerName)
+                ? LocalizationManager.S.GetText("200013", player.id)
+                : player.customerName;
+            return $"{name}挑战中";
+        }
+
+        void ApplyCountdown(ScoreCardPlayer player)
+        {
+            switch (player.rangeStatus)
             {
-                if (list[i] != null && list[i].IsAlive())
-                    return list[i];
+                case RangeStatusChallenging:
+                    m_CountingDown = true;
+                    m_ChallengeBeginTimeMs = player.beginTime ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    break;
+
+                case RangeStatusFinished:
+                case RangeStatusForfeited:
+                    m_CountingDown = false;
+                    RenderTime(ClampRemaining((int)(TotalMs - (player.elapsedMs ?? 0))));
+                    break;
+
+                default: // 未上场：固定 90 秒，不开始计时
+                    m_CountingDown = false;
+                    RenderTime(TotalMs);
+                    break;
             }
-            return list[0];
+        }
+
+        static int ClampRemaining(int ms) => Mathf.Clamp(ms, 0, TotalMs);
+
+        void RenderTime(int remainingMs)
+        {
+            if (timeText == null) return;
+
+            int seconds = remainingMs / 1000;
+            int millis = remainingMs % 1000;
+            timeText.text = $"{seconds:00}:{millis:000}";
         }
     }
 }

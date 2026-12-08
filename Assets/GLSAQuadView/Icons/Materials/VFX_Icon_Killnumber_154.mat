@@ -1,0 +1,144 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: VFX_Icon_Killnumber_154
+  m_Shader: {fileID: 4800000, guid: 3afef89dd133d934e88ef4f95a188856, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 0
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: 3008
+  stringTagMap: {}
+  disabledShaderPasses:
+  - TransparentBackface
+  - TransparentDepthPrepass
+  - TransparentDepthPostpass
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _Dissolve:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _DissolveMask:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _MT:
+        m_Texture: {fileID: 2800000, guid: 971007da206008345bce174672139ccb, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _MainMask:
+        m_Texture: {fileID: 2800000, guid: afbe81589878f8b45afd14563f91f01f, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _MainTex:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _Mask:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _Mask02:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _Mask_Distort:
+        m_Texture: {fileID: 2800000, guid: 13965dffdab56034fa9a558a8059bd4d, type: 3}
+        m_Scale: {x: 0.2, y: 0.2}
+        m_Offset: {x: -0.77, y: -0.4}
+    - _Ramp:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _Turbulence:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _Turbulence_Mask:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _texcoord:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - unity_Lightmaps:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - unity_LightmapsInd:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - unity_ShadowMasks:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _AlphaCutoff: 0.5
+    - _Asix: 1.22
+    - _CullMode: 0
+    - _DissolveMask_Power: 0
+    - _DissolveMask_Rotato1: 0
+    - _DissolveMask_Value: 1
+    - _DissolveWidth: 0
+    - _Dissolve_Radial3: 0
+    - _Dissolve_Raodong: 0
+    - _Dissolve_Rotato: 0
+    - _Dissolve_Soft: 0
+    - _Dissolve_Value: 0
+    - _MT_Alpha: 1
+    - _MT_Radial: 0
+    - _MT_Rotato: 0
+    - _MT_UseR: 0
+    - _MainAlpha: 0.495
+    - _Mask02_Radial2: 0
+    - _Mask02_Rotato: 0
+    - _Mask_Distort_int: -0.001
+    - _Mask_Radial1: 0
+    - _Mask_Rotato: 0.25
+    - _QueueControl: 1
+    - _QueueOffset: 8
+    - _Ramp_Rotato: 0
+    - _ReceiveShadows: 1
+    - _Rotato_int: 0
+    - _TurbulenceMask_Rotato: 0
+    - _Turbulence_Mask_Power1: 0
+    - _Turbulence_Mask_Value: 1
+    - _Turbulence_Radial: 0
+    - _Turbulence_Rotato1: 0
+    - _Turbulence_Value: 0
+    - _UseDissolve: 0
+    - _UseRamp: 0
+    - _UseTurbulence: 0
+    - _Use_DissolveMask: 0
+    - _Use_Mask02: 0
+    - _Use_TurbulenceMask: 0
+    - _dst: 10
+    m_Colors:
+    - _DissolveMask_UV: {r: 0, g: 0, b: 0, a: 0}
+    - _DissolveWidth_Color: {r: 0.9339623, g: 0.9339623, b: 0.9339623, a: 1}
+    - _Dissolve_UV: {r: 0, g: 0, b: 0, a: 0}
+    - _EmissionColor: {r: 1, g: 1, b: 1, a: 1}
+    - _MT_Color: {r: 0.8666667, g: 0.57839775, b: 0.054901958, a: 1}
+    - _MT_UV: {r: 0, g: 0, b: 0, a: 0}
+    - _MainColor: {r: 1, g: 1, b: 1, a: 1}
+    - _Mask02UV: {r: 0, g: 0, b: 0, a: 0}
+    - _MaskUV: {r: 0, g: 0, b: 0, a: 0}
+    - _RampUV: {r: 0, g: 0, b: 0, a: 0}
+    - _TurbulenceMask_UV: {r: 0, g: 0, b: 0, a: 0}
+    - _Turbulence_UV: {r: 0, g: 0, b: 0, a: 0}
+  m_BuildTextureStacks: []

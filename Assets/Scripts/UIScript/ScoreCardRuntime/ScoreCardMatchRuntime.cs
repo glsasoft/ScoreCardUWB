@@ -115,9 +115,27 @@ namespace LetsPiu.UI.ScoreCardRuntime
             // 服务端对首杀、连杀、BUFF 夺取会先发一条给语音播报用的 NOTICE，再发带完整数据的 EVENT；
             // 数据与特效只认 EVENT，两条都处理会把同一件事触发两次
             if (string.Equals(cmd.category, ScoreCardCommandCategory.Notice, StringComparison.OrdinalIgnoreCase))
+            {
+                // COMBO_HIT 只有 NOTICE 一条，没有对应的 EVENT
+                if (string.Equals(cmd.subCode, ScoreCardSubCode.ComboHit, StringComparison.OrdinalIgnoreCase))
+                {
+                    var combo = cmd.ToComboHitEventData();
+                    if (combo != null)
+                        UwbHighlightHost.EnsureOnHud()?.ShowComboTip(combo.mainPlayer?.ResolveDisplayName(), combo.comboCount);
+                }
                 return;
+            }
 
             string sub = cmd.subCode;
+            // 新一局准备或开始：取消还没执行的「离场回待开始页」
+            if (m_ReturnRoutine != null
+                && (UwbPreMatchWaitPanel.IsPreMatchSubCode(sub) || UwbPreMatchWaitPanel.IsLeavePreMatchSubCode(sub)))
+            {
+                StopCoroutine(m_ReturnRoutine);
+                m_ReturnRoutine = null;
+                UwbHighlightHost.Current?.CancelFade();
+            }
+
             if (string.Equals(sub, ScoreCardSubCode.S4, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(sub, ScoreCardSubCode.BeginPlay, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(sub, ScoreCardSubCode.RefreshData, StringComparison.OrdinalIgnoreCase))
@@ -127,6 +145,46 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 if (!isRefresh)
                     VenueCombatFxPlayer.Current?.ClearAllBuffs();
                 ApplyFullMatch(cmd, isRefresh);
+                // 竞速靶场的开始横幅跟每位玩家的 TURN_BEGIN 走
+                if (!isRefresh && !IsSpeedShooting)
+                    UwbHighlightHost.EnsureOnHud()?.ShowMatchStart();
+                return;
+            }
+
+            if (string.Equals(sub, ScoreCardSubCode.RangeUpdate, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(sub, ScoreCardSubCode.TurnEnd, StringComparison.OrdinalIgnoreCase))
+            {
+                MergeRangeData(cmd);
+                return;
+            }
+
+            if (string.Equals(sub, ScoreCardSubCode.TurnBegin, StringComparison.OrdinalIgnoreCase))
+            {
+                MergeRangeData(cmd);
+                if (IsSpeedShooting)
+                    UwbHighlightHost.EnsureOnHud()?.ShowMatchStart();
+                return;
+            }
+
+            if (string.Equals(sub, ScoreCardSubCode.EndPlay, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(sub, ScoreCardSubCode.S5_1, StringComparison.OrdinalIgnoreCase))
+            {
+                UwbHighlightHost.EnsureOnHud()?.ShowMatchEnd();
+                if (m_ReturnRoutine != null)
+                    StopCoroutine(m_ReturnRoutine);
+                m_ReturnRoutine = StartCoroutine(ReturnToPreMatchRoutine());
+                return;
+            }
+
+            if (string.Equals(sub, ScoreCardSubCode.LastSeconds, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(sub, ScoreCardSubCode.Last30s, StringComparison.OrdinalIgnoreCase))
+            {
+                var last = cmd.ToLastSecondsEventData();
+                int seconds = last != null && last.seconds > 0
+                    ? last.seconds
+                    : (string.Equals(sub, ScoreCardSubCode.Last30s, StringComparison.OrdinalIgnoreCase) ? 30 : 0);
+                if (seconds == 30)
+                    UwbHighlightHost.EnsureOnHud()?.ShowLast30s();
                 return;
             }
 
@@ -171,6 +229,40 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 ApplyBuffCaptured(cmd, isRed: false);
             }
         }
+
+        const float ReturnToPreMatchDelaySeconds = 3.5f;
+        Coroutine m_ReturnRoutine;
+
+        // 当前版本不做双榜和离场引导页：比赛结束横幅播完后黑场淡出，直接回待开始页
+        System.Collections.IEnumerator ReturnToPreMatchRoutine()
+        {
+            yield return new WaitForSecondsRealtime(ReturnToPreMatchDelaySeconds);
+            var host = UwbHighlightHost.EnsureOnHud();
+            if (host != null)
+                yield return host.FadeToBlack();
+            UwbHighlightHost.Current?.Clear();
+            VenueCombatFxPlayer.Current?.ClearAllBuffs();
+            UwbPreMatchWaitPanel.OpenIfNeeded();
+            if (host != null)
+                yield return host.FadeFromBlack();
+            m_ReturnRoutine = null;
+        }
+
+        // 竞速靶场回合数据（RANGE_UPDATE / TURN_BEGIN / TURN_END）：合并进场次快照，顶栏据此显示挑战中玩家与计时
+        static void MergeRangeData(ScoreCardCommand cmd)
+        {
+            var match = ScoreCardMatchDataHub.Current;
+            if (match == null)
+                return;
+            var rangeData = cmd.ToTurnEventData()?.rangeData
+                ?? ScoreCardDataNormalizer.ParseCommandData(cmd.data)?.rangeData;
+            if (rangeData == null || !ScoreCardDataNormalizer.MergeRangeData(match, rangeData))
+                return;
+            ScoreCardMatchDataHub.Publish(match);
+        }
+
+        static bool IsSpeedShooting =>
+            ScoreCardModeRegistry.Current.modeType == ScoreCardGameMode.SpeedShooting;
 
         void ApplyFullMatch(ScoreCardCommand cmd, bool isRefresh)
         {
@@ -277,8 +369,11 @@ namespace LetsPiu.UI.ScoreCardRuntime
             PushKillFeed(cmd, () =>
             {
                 var player = ScoreCardPlayerMergeUtil.FindPlayer(match, id);
-                if (player != null)
-                    UwbKillFeedHost.Current?.AddOneHighlightInfo(player, multi.comboCount);
+                if (player == null)
+                    return;
+                UwbKillFeedHost.Current?.AddOneHighlightInfo(player, multi.comboCount);
+                var victim = ScoreCardPlayerMergeUtil.FindPlayer(match, multi.ResolveVictim()?.ResolvePlayerId() ?? 0);
+                UwbHighlightHost.EnsureOnHud()?.PlayCombo(multi.comboCount, player, victim);
             });
         }
 
@@ -302,8 +397,11 @@ namespace LetsPiu.UI.ScoreCardRuntime
             PushKillFeed(cmd, () =>
             {
                 var player = ScoreCardPlayerMergeUtil.FindPlayer(match, id);
-                if (player != null)
-                    UwbKillFeedHost.Current?.AddOneHighlightInfo(player, 1);
+                if (player == null)
+                    return;
+                UwbKillFeedHost.Current?.AddOneHighlightInfo(player, 1);
+                var victim = ScoreCardPlayerMergeUtil.FindPlayer(match, first.ResolveVictim()?.ResolvePlayerId() ?? 0);
+                UwbHighlightHost.EnsureOnHud()?.PlayFirstBlood(player, victim);
             });
         }
 
