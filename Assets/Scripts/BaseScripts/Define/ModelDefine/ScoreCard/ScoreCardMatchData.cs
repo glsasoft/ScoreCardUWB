@@ -146,8 +146,8 @@ namespace LetsPiu.Common.Network.Model.ScoreCard
                 0 => "红队",
                 1 => "蓝队",
                 2 => "绿队",
-                3 => "黄队",
-                4 => "紫队",
+                3 => "紫队",
+                4 => "黄队",
                 _ => $"队伍{teamIndex}",
             };
         }

@@ -20,6 +20,8 @@ namespace LetsPiu.Character.Uwb
         {
             // 积分：角点出生 + 死亡回出生点（Transport 默认实现）
             Register(new Builtin("0", returnHomeOnDeath: true));
+            // 竞速靶场：单人上场，不按血量回出生点
+            Register(new Builtin("13", returnHomeOnDeath: false));
             // 后续模式示例（未实现前不要 Register，Resolve 会打日志并回退）：
             // Register(new Builtin("1", returnHomeOnDeath: true));  // 歼灭
             // Register(new Builtin("7", returnHomeOnDeath: true));  // 超级队长

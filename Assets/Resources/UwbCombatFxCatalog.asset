@@ -35,3 +35,13 @@ MonoBehaviour:
     type: 3}
   buffHeling: {fileID: 3750629692748755974, guid: 3a19bc8c7c65db842a63ac213dcef550,
     type: 3}
+  targetLightModel: {fileID: 919132149155446097, guid: e86e0a14e8d644e4984723cd73418fd5,
+    type: 3}
+  targetLightBase0: {fileID: 2100000, guid: 48c179e09e99bcf428df8445ecde791c, type: 2}
+  targetLightBase1: {fileID: 2100000, guid: 032df406b2175984c9995aaac1046e30, type: 2}
+  targetLightRed: {fileID: 2100000, guid: c789cafae865a374da00bf33b8a5f4f3, type: 2}
+  targetLightBlue: {fileID: 2100000, guid: 38c8d44aaee11114ebb7a70c8ea24c57, type: 2}
+  targetLightBreakRed: {fileID: 8653456735732914602, guid: 5f5eaf28b511f1d45bc445dfd55cf6d5,
+    type: 3}
+  targetLightBreakBlue: {fileID: 1981517220514693737, guid: 2c47a8696fcf7544aa422ca0d282279d,
+    type: 3}

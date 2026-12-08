@@ -177,6 +177,63 @@ namespace LetsPiu.UI
             }
         }
 
+        Image m_Accent;
+        bool m_Overridden;
+
+        /// <summary>非红蓝模式覆盖：statusText 非空时替换战绩行；accent 为队伍色条；必须在 Apply 之后调用。</summary>
+        public void SetOverride(string statusText, float alpha, Color? accent)
+        {
+            m_Overridden = true;
+            if (contentGroup != null)
+                contentGroup.alpha = alpha;
+            if (statusText != null)
+            {
+                if (statsRow != null)
+                    statsRow.SetActive(false);
+                if (deadTipText != null)
+                {
+                    deadTipText.gameObject.SetActive(true);
+                    deadTipText.text = statusText;
+                }
+            }
+
+            // 红/蓝预制体的描边是队色，联盟里会和真实队伍色冲突，用队伍色条代替
+            BindChildren();
+            SetActive(Border, !accent.HasValue);
+
+            if (accent.HasValue)
+            {
+                if (m_Accent == null)
+                {
+                    var go = new GameObject("TeamAccent", typeof(RectTransform), typeof(Image));
+                    go.transform.SetParent(transform, false);
+                    var rt = (RectTransform)go.transform;
+                    rt.anchorMin = Vector2.zero;
+                    rt.anchorMax = new Vector2(1f, 0f);
+                    rt.pivot = new Vector2(0.5f, 0f);
+                    rt.sizeDelta = new Vector2(0f, 5f);
+                    m_Accent = go.GetComponent<Image>();
+                    m_Accent.raycastTarget = false;
+                }
+
+                m_Accent.color = accent.Value;
+                m_Accent.gameObject.SetActive(true);
+            }
+            else if (m_Accent != null)
+                m_Accent.gameObject.SetActive(false);
+        }
+
+        public void ClearOverride()
+        {
+            if (!m_Overridden)
+                return;
+            m_Overridden = false;
+            m_HasState = false;
+            SetActive(Border, true);
+            if (m_Accent != null)
+                m_Accent.gameObject.SetActive(false);
+        }
+
         /// <summary>按 10/20/40 档切换卡片版式。w/h 是该档单张卡片尺寸（画布单位）。</summary>
         public void ApplyRosterDensity(UwbHudRosterMode mode, bool keepEmptySlotVisible, float w, float h)
         {

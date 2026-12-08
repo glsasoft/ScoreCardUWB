@@ -363,6 +363,95 @@ namespace LetsPiu.UI
             bodyRt.sizeDelta = new Vector2(bodyRt.sizeDelta.x, bodyHeight);
         }
 
+        // wait_legend 原图 2752x130，四项内容在原图上的横向范围；项间距 285px
+        static readonly int[] LegendItemX = { 0, 750, 1530, 2300 };
+        static readonly int[] LegendItemW = { 520, 550, 480, 452 };
+        const float LegendSourceWidth = 2752f;
+        const float LegendItemGap = 285f;
+        const float LegendTexToUi = 0.5f;
+        Sprite[] _legendPieces;
+
+        void ApplyLegendItems(Transform legendBg, bool item0, bool item1, bool item2, bool item3)
+        {
+            var legend = legendBg.Find("Legend") as RectTransform;
+            var legendImage = legend != null ? legend.GetComponent<Image>() : null;
+            if (legendImage == null || legendImage.sprite == null)
+            {
+                legendBg.gameObject.SetActive(item0 || item1 || item2 || item3);
+                return;
+            }
+
+            bool any = item0 || item1 || item2 || item3;
+            legendBg.gameObject.SetActive(any);
+            if (!any)
+                return;
+
+            const string PiecePrefix = "LegendItem_";
+            bool all = item0 && item1 && item2 && item3;
+            legendImage.enabled = all;
+            for (int i = 0; i < 4; i++)
+            {
+                var old = legend.Find(PiecePrefix + i);
+                if (old != null)
+                    old.gameObject.SetActive(false);
+            }
+
+            if (all)
+                return;
+
+            if (_legendPieces == null)
+            {
+                Sprite src = legendImage.sprite;
+                _legendPieces = new Sprite[4];
+                // 运行时贴图可能被压缩到 2048 宽，按实际宽度缩放原图坐标
+                float k = src.textureRect.width / LegendSourceWidth;
+                for (int i = 0; i < 4; i++)
+                {
+                    var rect = new Rect(src.textureRect.x + LegendItemX[i] * k, src.textureRect.y,
+                        LegendItemW[i] * k, src.textureRect.height);
+                    _legendPieces[i] = Sprite.Create(src.texture, rect, new Vector2(0.5f, 0.5f), src.pixelsPerUnit);
+                }
+            }
+
+            bool[] shown = { item0, item1, item2, item3 };
+            float total = 0f;
+            int count = 0;
+            for (int i = 0; i < 4; i++)
+            {
+                if (!shown[i])
+                    continue;
+                total += LegendItemW[i] * LegendTexToUi;
+                count++;
+            }
+
+            total += (count - 1) * LegendItemGap * LegendTexToUi;
+            float x = -total * 0.5f;
+            for (int i = 0; i < 4; i++)
+            {
+                if (!shown[i])
+                    continue;
+                float w = LegendItemW[i] * LegendTexToUi;
+                var tf = legend.Find(PiecePrefix + i) as RectTransform;
+                if (tf == null)
+                {
+                    var go = new GameObject(PiecePrefix + i, typeof(RectTransform), typeof(Image));
+                    go.layer = legend.gameObject.layer;
+                    tf = (RectTransform)go.transform;
+                    tf.SetParent(legend, false);
+                    var img = go.GetComponent<Image>();
+                    img.sprite = _legendPieces[i];
+                    img.raycastTarget = false;
+                }
+
+                tf.gameObject.SetActive(true);
+                tf.anchorMin = tf.anchorMax = new Vector2(0.5f, 0.5f);
+                tf.pivot = new Vector2(0.5f, 0.5f);
+                tf.sizeDelta = new Vector2(w, legend.sizeDelta.y);
+                tf.anchoredPosition = new Vector2(x + w * 0.5f, 0f);
+                x += w + LegendItemGap * LegendTexToUi;
+            }
+        }
+
         static bool ModeHasRespawn(string modeType)
         {
             return modeType == LetsPiu.Common.Network.Model.ScoreCard.ScoreCardGameMode.Score
@@ -388,23 +477,33 @@ namespace LetsPiu.UI
             bool soloMode = ScoreCardModeRegistry.Current.modeType
                 == LetsPiu.Common.Network.Model.ScoreCard.ScoreCardGameMode.SpeedShooting;
             bool showSides = !alliance && !soloMode;
+            // 与 ScoreCardUnity 一致：生化、竞速靶场不显示复活点（文字框、指示线、地图上的红蓝半透明区）
+            string modeType = ScoreCardModeRegistry.Current.modeType;
+            bool showRespawn = !alliance
+                && modeType != LetsPiu.Common.Network.Model.ScoreCard.ScoreCardGameMode.Zombie
+                && modeType != LetsPiu.Common.Network.Model.ScoreCard.ScoreCardGameMode.SpeedShooting;
 
             if (red != null)
-                red.gameObject.SetActive(showSides);
+                red.gameObject.SetActive(showRespawn);
             if (blue != null)
-                blue.gameObject.SetActive(showSides);
+                blue.gameObject.SetActive(showRespawn);
             if (redBase != null)
                 redBase.gameObject.SetActive(showSides);
             if (blueBase != null)
                 blueBase.gameObject.SetActive(showSides);
             if (redZone != null)
-                redZone.gameObject.SetActive(!alliance);
+                redZone.gameObject.SetActive(showRespawn);
             if (blueZone != null)
-                blueZone.gameObject.SetActive(!alliance);
+                blueZone.gameObject.SetActive(showRespawn);
             if (redBuff != null)
-                redBuff.gameObject.SetActive(!alliance);
+                redBuff.gameObject.SetActive(showSides);
             if (blueBuff != null)
-                blueBuff.gameObject.SetActive(!alliance);
+                blueBuff.gameObject.SetActive(showSides);
+
+            // 底部图例是一整张图（红BUFF、蓝BUFF、复活点、基地防御），按各项是否存在切成 4 段重新居中排列
+            var legendBg = transform.Find("Content/LegendBg");
+            if (legendBg != null)
+                ApplyLegendItems(legendBg, showSides, showSides, showRespawn, showSides);
 
             if (!alliance)
             {

@@ -93,6 +93,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
         public static void SetCurrentMode(string modeType)
         {
             s_Current = Get(modeType);
+            LetsPiu.Character.VenueTargetLights.CurrentModeType = s_Current.modeType;
         }
 
         /// <summary>火力/攻防暂无专属顶栏时回退到积分顶栏，只换模式名。</summary>

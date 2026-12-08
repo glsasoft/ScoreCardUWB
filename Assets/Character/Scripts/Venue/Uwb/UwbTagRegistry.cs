@@ -41,6 +41,14 @@ namespace LetsPiu.Character.Uwb
             _nextAutoId = Math.Max(1, maxId + 1);
         }
 
+        static int MockTagNumber(string uid)
+        {
+            if (uid.Length == 8 && uid.StartsWith("MOCK", StringComparison.Ordinal)
+                && int.TryParse(uid.Substring(4), out int n))
+                return n;
+            return 0;
+        }
+
         public Binding Resolve(string uid, string deviceName)
         {
             if (string.IsNullOrEmpty(uid))
@@ -55,11 +63,15 @@ namespace LetsPiu.Character.Uwb
             if (!string.IsNullOrEmpty(deviceName) && _byUid.TryGetValue(deviceName, out existing))
                 return existing;
 
+            // Mock 标签 MOCK000N 固定对应玩家 N，不跟第一次发包的先后顺序走（比分牌 Mock 要按编号点名）
+            int mockNo = MockTagNumber(uid);
+            int id = mockNo > 0 ? mockNo : _nextAutoId;
+            _nextAutoId = Math.Max(_nextAutoId, id + 1);
             var created = new Binding
             {
                 uid = uid,
-                playerId = _nextAutoId++,
-                team = (_nextAutoId - 1) % 2,
+                playerId = id,
+                team = id % 2,
                 displayName = string.IsNullOrEmpty(deviceName) ? uid : deviceName
             };
             bindings.Add(created);

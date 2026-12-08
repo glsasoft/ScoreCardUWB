@@ -135,6 +135,13 @@ namespace LetsPiu.Character
             }
         }
 
+        /// <summary>设置某玩家的多队队伍色（联盟）；color 为 null 回到红/蓝。</summary>
+        public void SetPlayerColorOverride(int id, Color? color)
+        {
+            if (_tracks.TryGetValue(id, out Track track) && track.view != null)
+                track.view.SetColorOverride(color);
+        }
+
         readonly Dictionary<int, Track> _tracks = new Dictionary<int, Track>();
         readonly HashSet<int> _seen = new HashSet<int>();
         readonly List<int> _remove = new List<int>(8);

@@ -68,6 +68,10 @@ namespace LetsPiu.Character.Uwb
             public int trackIdx;
             public float trackOffsetSec;
             public float trackPrevT;
+
+            // 竞速靶场单人上场：0=自由走动 1=不在场（不动不发） 2=走回停靠点，到了转 1
+            public int phase;
+            public Vector2 parkPoint;
         }
 
         // 录制轨迹：真实 UWB 原始坐标（未经 mapper），每个标签一条
@@ -223,10 +227,13 @@ namespace LetsPiu.Character.Uwb
 
             for (int i = 0; i < _agents.Length; i++)
             {
+                if (_agents[i].phase == 1)
+                    continue;
                 UpdateReturnHomeFlag(ref _agents[i]);
                 if (_tracks != null)
                 {
                     StepRecorded(ref _agents[i], i, deltaTime);
+                    CheckParked(ref _agents[i]);
                     continue;
                 }
 
@@ -236,6 +243,7 @@ namespace LetsPiu.Character.Uwb
                     new Vector2(before.x, before.y),
                     new Vector2(_agents[i].pos.x, _agents[i].pos.y));
                 UpdateEmit(ref _agents[i], moved, deltaTime);
+                CheckParked(ref _agents[i]);
             }
 
             _acc += deltaTime;
@@ -249,6 +257,8 @@ namespace LetsPiu.Character.Uwb
             long ms = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             for (int i = 0; i < _agents.Length; i++)
             {
+                if (_agents[i].phase == 1)
+                    continue;
                 // 跟着录制轨迹走的人已经在 StepRecorded 里按录制采样点发过了
                 if (_tracks != null && !_agents[i].returningHome && !_agents[i].rejoin)
                     continue;
@@ -591,6 +601,8 @@ namespace LetsPiu.Character.Uwb
 
         void UpdateReturnHomeFlag(ref Agent a)
         {
+            if (a.phase != 0)
+                return;
             var behavior = UwbMockModeBehaviors.Current;
             bool allowHome = behavior == null || behavior.ReturnHomeOnDeath;
             bool dead = ScoreCardCombatState.TryGet(a.playerId, out var combat) && combat.hp <= 0;
@@ -622,9 +634,13 @@ namespace LetsPiu.Character.Uwb
 
         void PlanHome(ref Agent a)
         {
+            PlanTo(ref a, TeamHome(a.team));
+        }
+
+        void PlanTo(ref Agent a, Vector2 home)
+        {
             a.path.Clear();
             a.pathIndex = 0;
-            Vector2 home = TeamHome(a.team);
             if (_usePath && _grid.TryFindPath(new Vector2(a.pos.x, a.pos.y), home, a.path, a.salt | 1)
                 && a.path.Count >= 2)
             {
@@ -636,6 +652,51 @@ namespace LetsPiu.Character.Uwb
             a.path.Add(new Vector2(a.pos.x, a.pos.y));
             a.path.Add(home);
             a.pathIndex = 0;
+        }
+
+        // 竞速靶场：playerId 上场；0 无人上场；负数恢复全员自由走动
+        void SetOnlyActive(int playerId)
+        {
+            if (_agents == null)
+                return;
+            for (int i = 0; i < _agents.Length; i++)
+            {
+                ref Agent a = ref _agents[i];
+                if (playerId < 0 || a.playerId == playerId)
+                {
+                    a.phase = 0;
+                    a.returningHome = false;
+                    a.cutActive = false;
+                    a.path.Clear();
+                    a.pathIndex = 0;
+                    a.pause = 0.3f;
+                    if (_tracks != null)
+                        a.rejoin = true;
+                    else
+                        PlanNewGoal(ref a);
+                }
+                else if (a.phase == 0)
+                {
+                    a.phase = 2;
+                    a.rejoin = false;
+                    a.returningHome = true;
+                    a.pause = 0f;
+                    a.parkPoint = PickTeamSpawn(a.team);
+                    PlanTo(ref a, a.parkPoint);
+                }
+            }
+        }
+
+        void CheckParked(ref Agent a)
+        {
+            if (a.phase != 2)
+                return;
+            if (Vector2.Distance(new Vector2(a.pos.x, a.pos.y), a.parkPoint) < 0.5f)
+            {
+                a.phase = 1;
+                a.vel = Vector3.zero;
+                a.returningHome = false;
+            }
         }
 
         Vector2 TeamHome(int team)
@@ -716,6 +777,7 @@ namespace LetsPiu.Character.Uwb
                 return false;
             };
             UwbMockBattleHooks.ResetAllToTeamSpawns = ResetAllToTeamSpawns;
+            UwbMockBattleHooks.SetOnlyActivePlayer = SetOnlyActive;
         }
 
         static void ClearBattleHooks()
@@ -725,6 +787,7 @@ namespace LetsPiu.Character.Uwb
             UwbMockBattleHooks.GetPlayerVenueXz = null;
             UwbMockBattleHooks.IsNearHome = null;
             UwbMockBattleHooks.ResetAllToTeamSpawns = null;
+            UwbMockBattleHooks.SetOnlyActivePlayer = null;
         }
 
         void BuildArenaPoints()

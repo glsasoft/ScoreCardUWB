@@ -24,6 +24,7 @@ namespace LetsPiu.Character.Uwb
         const int ModeCount = 4;
         const int SimTabIndex = 4;
         const int SystemTabIndex = 5;
+        const int TargetLightTabIndex = 6;
         const float WindowMaxWidth = 1320f;
         const string ShowFpsPrefKey = "UwbSettings_ShowFps";
         const float FpsRefreshSec = 0.5f;
@@ -121,9 +122,16 @@ namespace LetsPiu.Character.Uwb
         string _yawDegrees = "-90";
         readonly string[] _modeNames = { "LiveWs", "LiveMqtt", "LiveUdp", "Mock" };
         readonly string[] _modeLabels = { "真机WS", "真机MQTT", "真机UDP", "Mock" };
-        readonly string[] _tabLabels = { "真机WS", "真机MQTT", "真机UDP", "Mock", "仿真", "系统设置" };
+        readonly string[] _tabLabels = { "真机WS", "真机MQTT", "真机UDP", "Mock", "仿真", "系统设置", "靶灯" };
 
         bool IsSystemTab => _editTab == SystemTabIndex;
+        bool IsTargetLightTab => _editTab == TargetLightTabIndex;
+
+        VenueTargetLightLayout _tlEdit;
+        int _tlSel;
+        string _tlX = "";
+        string _tlZ = "";
+        string _tlStep = "0.5";
         bool IsSimTab => _editTab == SimTabIndex;
 
         List<UwbRecordFileInfo> _simFiles = new List<UwbRecordFileInfo>();
@@ -278,6 +286,7 @@ namespace LetsPiu.Character.Uwb
         {
             DrawFps();
             DrawAlertIfNeeded();
+            SyncTargetLightPreview();
             if (!_visible)
                 return;
 
@@ -325,6 +334,12 @@ namespace LetsPiu.Character.Uwb
                     "仿真：选日志后点「开始」跑一次（无射击/比分 Mock）",
                     _label);
             }
+            else if (IsTargetLightTab)
+            {
+                GUI.Label(new Rect(x0, y, innerW, 28f),
+                    "靶灯位置：改动立即生效，点「保存到本机」后重启也保留（无需点应用）",
+                    _label);
+            }
             else
             {
                 GUI.Label(
@@ -343,7 +358,7 @@ namespace LetsPiu.Character.Uwb
                 y += 26f;
             }
 
-            float contentBottomPad = IsSystemTab ? 8f : 70f;
+            float contentBottomPad = IsSystemTab || IsTargetLightTab ? 8f : 70f;
             Rect contentRect = new Rect(x0, y, innerW, _windowRect.yMax - y - contentBottomPad - Pad);
             FillRect(contentRect, new Color(0.12f, 0.12f, 0.14f, 1f));
             GUILayout.BeginArea(new Rect(contentRect.x + 12f, contentRect.y + 10f,
@@ -353,6 +368,10 @@ namespace LetsPiu.Character.Uwb
             if (IsSystemTab)
             {
                 DrawSystemSettingsContent();
+            }
+            else if (IsTargetLightTab)
+            {
+                DrawTargetLightContent();
             }
             else if (IsSimTab)
             {
@@ -471,7 +490,7 @@ namespace LetsPiu.Character.Uwb
                 if (GUI.Button(simRect, "开始仿真（清场后跑一次所选日志）", _btn))
                     StartSimulationOnce();
             }
-            else if (!IsSystemTab)
+            else if (!IsSystemTab && !IsTargetLightTab)
             {
                 float btnH = 52f;
                 float yBtn = _windowRect.yMax - Pad - btnH;
@@ -489,6 +508,130 @@ namespace LetsPiu.Character.Uwb
 #else
             Application.Quit();
 #endif
+        }
+
+        // 在靶灯页时把 21 个靶灯全部显示出来并让选中的那个闪烁；离开靶灯页恢复
+        void SyncTargetLightPreview()
+        {
+            VenueTargetLights host = VenueTargetLights.Current;
+            if (host == null)
+                return;
+            bool editing = _visible && IsTargetLightTab && _tlEdit != null;
+            host.ShowAll = editing;
+            int sel = editing && _tlSel >= 0 && _tlSel < _tlEdit.lights.Count ? _tlEdit.lights[_tlSel].no : 0;
+            if (host.SelectedNo != sel)
+                host.SelectedNo = sel;
+        }
+
+        void DrawTargetLightContent()
+        {
+            VenueTargetLights host = VenueTargetLights.Current;
+            GUILayout.Label("靶灯位置（21 个固定编号）", _title);
+            if (host == null || host.Layout == null)
+            {
+                GUILayout.Label("进入场馆画面后才能调整靶灯。", _label);
+                return;
+            }
+
+            if (_tlEdit == null || _tlEdit.mapId != host.Layout.mapId)
+            {
+                _tlEdit = host.Layout.Clone();
+                _tlSel = Mathf.Clamp(_tlSel, 0, Mathf.Max(0, _tlEdit.lights.Count - 1));
+                LoadTargetLightFields();
+            }
+
+            string mapId = _tlEdit.mapId;
+            GUILayout.Label("地图：" + mapId + "　　" +
+                            (VenueTargetLightConfig.HasSaved(mapId) ? "当前用的是本机保存的配置" : "当前用的是代码出厂默认（未保存）"),
+                            _label);
+            GUILayout.Label("这里只调位置；每个靶灯的作用和亮灭由服务器按编号下发。调整期间 21 个靶灯都会显示，选中的靶灯在地图上闪烁。", _label);
+            GUILayout.Label("坐标是 3D 地图世界坐标：屏幕上往右 X 变小，往上 Z 变小。", _label);
+
+            const int columns = 7;
+            if (_tlEdit.lights.Count > 0)
+            {
+                var names = new string[_tlEdit.lights.Count];
+                for (int i = 0; i < names.Length; i++)
+                {
+                    int no = _tlEdit.lights[i].no;
+                    names[i] = no + "号 " + VenueTargetLightConfig.RoleLabel(host.RoleOf(no));
+                }
+                int rows = (names.Length + columns - 1) / columns;
+                int sel = GUILayout.SelectionGrid(_tlSel, names, columns, _btn, GUILayout.Height(rows * 44f));
+                if (sel != _tlSel)
+                {
+                    _tlSel = sel;
+                    LoadTargetLightFields();
+                }
+            }
+
+            GUILayout.Space(8);
+            if (_tlSel >= 0 && _tlSel < _tlEdit.lights.Count)
+            {
+                VenueTargetLightEntry e = _tlEdit.lights[_tlSel];
+                GUILayout.Label("选中：" + e.no + " 号", _title);
+                bool changed = false;
+                bool typed = false;
+
+                string nx = LabeledField("X", _tlX);
+                string nz = LabeledField("Z", _tlZ);
+                _tlStep = LabeledField("微调步长（米）", _tlStep);
+                if (nx != _tlX || nz != _tlZ)
+                {
+                    _tlX = nx;
+                    _tlZ = nz;
+                    e.x = ParseFloat(_tlX, e.x);
+                    e.z = ParseFloat(_tlZ, e.z);
+                    typed = true;
+                }
+
+                float step = Mathf.Max(0.01f, ParseFloat(_tlStep, 0.5f));
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("← 左", _btn, GUILayout.Height(44))) { e.x += step; changed = true; }
+                if (GUILayout.Button("→ 右", _btn, GUILayout.Height(44))) { e.x -= step; changed = true; }
+                if (GUILayout.Button("↑ 上", _btn, GUILayout.Height(44))) { e.z -= step; changed = true; }
+                if (GUILayout.Button("↓ 下", _btn, GUILayout.Height(44))) { e.z += step; changed = true; }
+                GUILayout.EndHorizontal();
+
+                // 输入框打字时不回写格式化后的数字，否则会打断输入（比如刚敲的小数点被吃掉）
+                if (changed)
+                    LoadTargetLightFields();
+                if (changed || typed)
+                    host.ApplyLayout(_tlEdit.Clone());
+            }
+
+            GUILayout.Space(12);
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("保存到本机", _btn, GUILayout.Height(48)))
+            {
+                _status = VenueTargetLightConfig.Save(_tlEdit.Clone())
+                    ? "靶灯位置已保存：" + VenueTargetLightConfig.PathFor(mapId)
+                    : "靶灯位置保存失败，见日志";
+            }
+            if (GUILayout.Button("恢复代码出厂默认", _btn, GUILayout.Height(48)))
+            {
+                VenueTargetLightConfig.DeleteSaved(mapId);
+                _tlEdit = VenueTargetLightConfig.BuiltIn(mapId);
+                LoadTargetLightFields();
+                host.ApplyLayout(_tlEdit.Clone());
+                _status = "已删除本机保存的靶灯配置，恢复出厂默认";
+            }
+            if (GUILayout.Button("复制 JSON", _btn, GUILayout.Height(48)))
+            {
+                GUIUtility.systemCopyBuffer = VenueTargetLightConfig.ToJson(_tlEdit);
+                Debug.Log("[TargetLight] " + mapId + " 配置:\n" + GUIUtility.systemCopyBuffer);
+                _status = "已复制到剪贴板并写入日志，可发给开发写进代码出厂默认";
+            }
+            GUILayout.EndHorizontal();
+        }
+
+        void LoadTargetLightFields()
+        {
+            if (_tlEdit == null || _tlSel < 0 || _tlSel >= _tlEdit.lights.Count)
+                return;
+            VenueTargetLightEntry e = _tlEdit.lights[_tlSel];
+            _tlX = e.x.ToString("0.##", CultureInfo.InvariantCulture);
+            _tlZ = e.z.ToString("0.##", CultureInfo.InvariantCulture);
         }
 
         void DrawSystemSettingsContent()
@@ -748,6 +891,11 @@ namespace LetsPiu.Character.Uwb
                     {
                         _status = "仿真：选择日志后点底部「开始」";
                         RefreshSimFileList();
+                    }
+                    else if (i == TargetLightTabIndex)
+                    {
+                        _status = "";
+                        _tlEdit = null;
                     }
                     else
                         _status = "编辑: " + _modeLabels[i] + "（尚未应用）";

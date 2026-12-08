@@ -31,5 +31,11 @@ namespace LetsPiu.Character.Uwb
         /// 取本场应用的人数：固定模式返回手填值；循环模式取 10→20→40 并前进一档。
         /// </summary>
         public static Func<int> TakeMatchPlayerCount;
+
+        /// <summary>
+        /// 竞速靶场：同一时刻只有一名玩家在场内走动。传玩家 id=该玩家上场；0=无人上场（其余玩家走回出生点后停发定位）；
+        /// 负数=恢复全员自由走动。
+        /// </summary>
+        public static Action<int> SetOnlyActivePlayer;
     }
 }

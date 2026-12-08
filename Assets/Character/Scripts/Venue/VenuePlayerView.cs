@@ -129,14 +129,34 @@ namespace LetsPiu.Character
             if (_team != team)
             {
                 _team = team;
-                Color color = team == 0 ? TeamBlue : TeamRed;
-                SetColor(_bodyMaterial, color);
-                SetColor(_tracerMaterial, color);
-                if (_fillImage) _fillImage.color = color;
-                if (VenuePrematchLook.Active)
-                    VenuePrematchLook.ApplyTo(this);
+                ApplyTeamColor();
             }
             _shownHp = int.MinValue;
+        }
+
+        Color? _colorOverride;
+
+        /// <summary>联盟等多队模式的队伍色；为 null 时回到红/蓝二色。</summary>
+        public Color? ColorOverride => _colorOverride;
+
+        public void SetColorOverride(Color? color)
+        {
+            if (_colorOverride.HasValue == color.HasValue &&
+                (!color.HasValue || _colorOverride.Value == color.Value))
+                return;
+            _colorOverride = color;
+            ApplyTeamColor();
+        }
+
+        void ApplyTeamColor()
+        {
+            Color color = _colorOverride ?? (_team == 0 ? TeamBlue : TeamRed);
+            SetColor(_bodyMaterial, color);
+            SetColor(_tracerMaterial, color);
+            if (_fillImage) _fillImage.color = color;
+
+            if (VenuePrematchLook.Active)
+                VenuePrematchLook.ApplyTo(this);
         }
 
         public void Show(Vector3 worldPos, Quaternion worldRot, int hp, int maxHp)

@@ -27,6 +27,17 @@ namespace LetsPiu.Character.Uwb
         public GameObject buffBlue;
         public GameObject buffHeling;
 
+        [Header("TargetLight")]
+        public GameObject targetLightModel;
+        [Tooltip("模型前两个材质槽（灯座）")]
+        public Material targetLightBase0;
+        public Material targetLightBase1;
+        [Tooltip("第三个材质槽（灯面，带自发光）")]
+        public Material targetLightRed;
+        public Material targetLightBlue;
+        public GameObject targetLightBreakRed;
+        public GameObject targetLightBreakBlue;
+
         public GameObject Resolve(string relativePath)
         {
             if (string.IsNullOrEmpty(relativePath))

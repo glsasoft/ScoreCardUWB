@@ -31,6 +31,19 @@ namespace LetsPiu.UI.ScoreCardCommon
 
         static readonly string[] s_TeamNames = { "红队", "蓝队", "绿队", "紫队", "黄队" };
 
+        static readonly UnityEngine.Color[] s_TeamColors =
+        {
+            new UnityEngine.Color(0.93f, 0.25f, 0.25f),
+            new UnityEngine.Color(0.25f, 0.55f, 1f),
+            new UnityEngine.Color(0.25f, 0.8f, 0.4f),
+            new UnityEngine.Color(0.65f, 0.4f, 0.95f),
+            new UnityEngine.Color(0.97f, 0.8f, 0.2f),
+        };
+
+        /// <summary>队伍色（底栏色条、3D 小人共用）：红、蓝、绿、紫、黄。</summary>
+        public static UnityEngine.Color TeamColor(int teamType) =>
+            s_TeamColors[UnityEngine.Mathf.Clamp(teamType, 0, s_TeamColors.Length - 1)];
+
         public static string TeamName(int teamType) =>
             teamType >= 0 && teamType < s_TeamNames.Length ? s_TeamNames[teamType] : $"队伍{teamType}";
 

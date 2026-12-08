@@ -2,6 +2,8 @@ using System.Collections.Generic;
 using DG.Tweening;
 using LetsPiu.Character;
 using LetsPiu.Character.Uwb;
+using LetsPiu.Common.Network.Model.ScoreCard;
+using LetsPiu.UI.ScoreCardRuntime;
 using LetsPiu.UIDefine;
 using UnityEngine;
 
@@ -44,8 +46,15 @@ namespace LetsPiu.UI
         float m_OpenTime;
 
         UwbHudRosterMode m_Mode = UwbHudRosterMode.Ten;
+        bool m_UnifiedActive;
+        int m_LayoutRows = 1;
+        float m_LayoutStep;
+        float m_LayoutCardW;
+        float m_LayoutRowStep;
+        readonly List<UnifiedEntry> m_UnifiedEntries = new List<UnifiedEntry>();
         bool m_ModeLocked;
         const float CardGap = 3f;
+        const float UnifiedCardGap = 9f;
 
         int m_PeakRoster;
         int m_SeenRosterEpoch = -1;
@@ -261,7 +270,7 @@ namespace LetsPiu.UI
             if (topBar != null && m_TopRoot != null && m_ChromeShown && !m_IntroPlaying)
             {
                 m_TopRoot.SetAsLastSibling();
-                topBar.SetTaskBarVisible(true);
+                topBar.SetTaskBarVisible(false);
                 topBar.Refresh();
             }
         }
@@ -393,7 +402,7 @@ namespace LetsPiu.UI
 
             if (topBar != null)
             {
-                topBar.SetTaskBarVisible(true);
+                topBar.SetTaskBarVisible(false);
                 topBar.Refresh();
             }
 
@@ -590,8 +599,160 @@ namespace LetsPiu.UI
 
             UpdateRosterMode(m_Players.Count);
             int slots = UwbHudRosterModeUtil.SlotsPerTeam(m_Mode);
+
+            string modeType = ScoreCardModeRegistry.Current.modeType;
+            bool unified = modeType == ScoreCardGameMode.Alliance || modeType == ScoreCardGameMode.SpeedShooting;
+            if (unified != m_UnifiedActive)
+            {
+                m_UnifiedActive = unified;
+                if (!unified)
+                {
+                    ClearCardOverrides(redCards);
+                    ClearCardOverrides(blueCards);
+                }
+
+                if (m_BaselineReady)
+                    ApplyRosterLayout(m_Mode);
+            }
+
+            if (unified)
+            {
+                RefreshUnifiedCards(modeType == ScoreCardGameMode.SpeedShooting, slots);
+                return;
+            }
+
             FillCards(redCards, m_Red, slots);
             FillCards(blueCards, m_Blue, slots);
+        }
+
+        sealed class UnifiedEntry
+        {
+            public UwbHudPlayer hud;
+            public ScoreCardPlayer card;
+            public int sortKey;
+        }
+
+        static void ClearCardOverrides(UwbPlayerCardItem[] cards)
+        {
+            if (cards == null)
+                return;
+            for (int i = 0; i < cards.Length; i++)
+            {
+                if (cards[i] != null)
+                    cards[i].ClearOverride();
+            }
+        }
+
+        // 竞速靶场 / 联盟对战：不分红蓝左右，所有人一整排居中（超过一行容量时多行）
+        void RefreshUnifiedCards(bool range, int slots)
+        {
+            ScoreCardMatchData match = ScoreCardMatchDataHub.Current;
+            m_UnifiedEntries.Clear();
+            foreach (UwbHudPlayer hud in m_Players.Values)
+            {
+                ScoreCardPlayer sc = ScoreCardPlayerMergeUtil.FindPlayer(match, hud.number);
+                int key = hud.number;
+                if (range)
+                {
+                    if (sc != null && sc.seqNo > 0)
+                        key = sc.seqNo;
+                }
+                else
+                {
+                    int team = 0;
+                    if (sc != null && int.TryParse(sc.teamType, out int t))
+                        team = t;
+                    key = team * 1000 + hud.number;
+                }
+
+                m_UnifiedEntries.Add(new UnifiedEntry { hud = hud, card = sc, sortKey = key });
+            }
+
+            m_UnifiedEntries.Sort((a, b) => a.sortKey.CompareTo(b.sortKey));
+
+            int capacity = slots * 2;
+            int n = Mathf.Min(m_UnifiedEntries.Count, capacity);
+            int rows = Mathf.Max(1, m_LayoutRows);
+            float step = Mathf.Abs(m_LayoutStep);
+            // 卡片锚点在左下角：整条底栏内容区 = 10 人档 10 列（9 个步长 + 一张卡宽），取其中点
+            // 底栏背景与屏幕同宽居中：取卡片父节点的水平中心换算成卡片锚点坐标
+            float centerX = 0f;
+            UwbPlayerCardItem refCard = GetCard(redCards, 0);
+            if (refCard != null && refCard.Rect.parent is RectTransform parentRt)
+                centerX = (0.5f - refCard.Rect.anchorMin.x) * parentRt.rect.width;
+            float cardVisualW = m_LayoutCardW * m_BaseScale.x;
+            int perRow = Mathf.CeilToInt(n / (float)rows);
+
+            for (int i = 0; i < capacity; i++)
+            {
+                UwbPlayerCardItem item = i < slots ? GetCard(redCards, i) : GetCard(blueCards, i - slots);
+                if (item == null)
+                    continue;
+                if (i >= n)
+                {
+                    item.ClearOverride();
+                    item.gameObject.SetActive(false);
+                    continue;
+                }
+
+                UnifiedEntry e = m_UnifiedEntries[i];
+                int row = i / perRow;
+                int col = i % perRow;
+                int inRow = Mathf.Min(perRow, n - row * perRow);
+                RectTransform rt = item.Rect;
+                rt.anchoredPosition = new Vector2(
+                    centerX - ((inRow - 1) * step + cardVisualW) * 0.5f + col * step,
+                    m_RedOrigin.y + (rows - 1 - row) * m_LayoutRowStep);
+
+                item.Apply(e.hud);
+                if (range)
+                    ApplyRangeCard(item, e.card);
+                else
+                {
+                    int team = 0;
+                    if (e.card != null && int.TryParse(e.card.teamType, out int t))
+                        team = t;
+                    Color c = LetsPiu.UI.ScoreCardCommon.AllianceTeamUtil.TeamColor(team);
+                    item.SetOverride(null, e.hud.IsDead ? 0.5f : 1f, c);
+                }
+            }
+        }
+
+        static UwbPlayerCardItem GetCard(UwbPlayerCardItem[] cards, int index)
+        {
+            return cards != null && index < cards.Length ? cards[index] : null;
+        }
+
+        void ApplyRangeCard(UwbPlayerCardItem item, ScoreCardPlayer sc)
+        {
+            string text = "等待上场";
+            float alpha = 0.6f;
+            float scale = 1f;
+            if (sc != null)
+            {
+                switch (sc.rangeStatus)
+                {
+                    case 2:
+                        text = "挑战中";
+                        alpha = 1f;
+                        scale = 1.12f;
+                        break;
+                    case 3:
+                        alpha = 0.9f;
+                        long ms = sc.finalScoreMs ?? sc.elapsedMs ?? 0L;
+                        text = sc.endReason == 1 || sc.endReason == null
+                            ? (ms / 1000f).ToString("F3") + "s"
+                            : (string.IsNullOrEmpty(sc.endReasonDesc) ? "未清场" : sc.endReasonDesc);
+                        break;
+                    case 4:
+                        alpha = 0.5f;
+                        text = "已弃权";
+                        break;
+                }
+            }
+
+            item.Rect.localScale = m_BaseScale * scale;
+            item.SetOverride(text, alpha, null);
         }
 
         void UpdateRosterMode(int rosterCount)
@@ -712,12 +873,18 @@ namespace LetsPiu.UI
                 cols = 10;
                 rows = mode == UwbHudRosterMode.Forty ? 2 : 1;
                 float totalW = m_BaseStep * 4f + visualW;
+                // 联盟/竞速整排排布没有红蓝分区，间距放大一点才看得出一张张卡片
+                float gap = m_UnifiedActive ? UnifiedCardGap : CardGap;
                 step = (totalW + CardGap) / cols;
-                cardW = (step - CardGap) / m_BaseScale.x;
-                cardH = rows == 1 ? m_BaseCardH : (m_BaseCardH - CardGap / m_BaseScale.y) * 0.5f;
-                rowStep = cardH * m_BaseScale.y + CardGap;
+                cardW = (step - gap) / m_BaseScale.x;
+                cardH = rows == 1 ? m_BaseCardH : (m_BaseCardH - gap / m_BaseScale.y) * 0.5f;
+                rowStep = cardH * m_BaseScale.y + gap;
             }
 
+            m_LayoutRows = rows;
+            m_LayoutCardW = cardW;
+            m_LayoutStep = step;
+            m_LayoutRowStep = rowStep;
             LayoutTeam(redCards, slots, cols, rows, m_RedOrigin, step * m_RedStepSign, cardW, cardH, rowStep, mode);
             LayoutTeam(blueCards, slots, cols, rows, m_BlueOrigin, step * m_BlueStepSign, cardW, cardH, rowStep, mode);
 

@@ -89,6 +89,10 @@ namespace LetsPiu.UI.ScoreCardRuntime
             var score = GetComponent<ScoreCardScoreModeMock>() ??
                         gameObject.AddComponent<ScoreCardScoreModeMock>();
             Register(score);
+            Register(GetComponent<ScoreCardSpeedShootingMock>() ??
+                     gameObject.AddComponent<ScoreCardSpeedShootingMock>());
+            Register(GetComponent<ScoreCardAllianceMock>() ??
+                     gameObject.AddComponent<ScoreCardAllianceMock>());
 
             // 后续模式在此挂载，例如：
             // Register(GetComponent<ScoreCardAnnihilationModeMock>() ??

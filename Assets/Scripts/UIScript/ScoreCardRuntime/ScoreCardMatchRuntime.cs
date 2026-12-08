@@ -551,7 +551,40 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 UwbHudData.NotifyNewMatchRoster(s_RosterBuf.Count);
 
             sync.SyncRosterPlayers(s_RosterBuf);
+            ApplyAllianceTeamColors(sync, match);
         }
+
+        static bool s_AllianceTinted;
+
+        // 联盟对战：3D 小人按 teamType 显示 5 队颜色；离开联盟后清掉
+        static void ApplyAllianceTeamColors(VenuePlayerSync sync, ScoreCardMatchData match)
+        {
+            bool alliance = ScoreCardModeRegistry.Current.modeType == ScoreCardGameMode.Alliance;
+            if (alliance)
+            {
+                s_AllianceTinted = true;
+                for (int i = 0; i < s_RosterBuf.Count; i++)
+                {
+                    int id = s_RosterBuf[i].id;
+                    var p = ScoreCardPlayerMergeUtil.FindPlayer(match, id);
+                    if (p == null || !int.TryParse(p.teamType, out int team))
+                        continue;
+                    sync.SetPlayerColorOverride(id, ScoreCardCommon.AllianceTeamUtil.TeamColor(team));
+                }
+
+                return;
+            }
+
+            if (!s_AllianceTinted)
+                return;
+            s_AllianceTinted = false;
+            s_ViewBuf.Clear();
+            sync.CollectViews(s_ViewBuf);
+            for (int i = 0; i < s_ViewBuf.Count; i++)
+                s_ViewBuf[i].SetColorOverride(null);
+        }
+
+        static readonly List<VenuePlayerView> s_ViewBuf = new List<VenuePlayerView>(64);
 
         static void AppendRosterPlayers(List<ScoreCardPlayer> source, List<VenueRosterEntry> dst)
         {

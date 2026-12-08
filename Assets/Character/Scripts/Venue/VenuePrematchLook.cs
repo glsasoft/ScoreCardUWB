@@ -52,6 +52,12 @@ namespace LetsPiu.Character
 
             // Venue：0=蓝，1=红
             Color rim = view.Team == 1 ? RimRed : RimBlue;
+            if (view.ColorOverride.HasValue)
+            {
+                Color c = view.ColorOverride.Value;
+                rim = new Color(c.r * 2f, c.g * 2f, c.b * 2f, 1f);
+            }
+
             ctrl.SetPrematchTeamLook(true, rim);
         }
     }

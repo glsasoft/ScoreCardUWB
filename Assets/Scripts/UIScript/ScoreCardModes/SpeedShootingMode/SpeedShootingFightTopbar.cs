@@ -34,22 +34,46 @@ namespace LetsPiu.UI.ScoreCardCommon
 
         public override void ApplyMatchData(ScoreCardMatchData matchData)
         {
-            var current = matchData?.ResolveRangeDisplayPlayer();
+            var current = ResolveDisplayPlayer(matchData);
             if (current == null) return;
 
-            string title = BuildChallengeTitle(current);
+            string title = BuildTitle(current);
             if (titleLeftText != null) titleLeftText.text = title;
             if (titleRightText != null) titleRightText.text = title;
 
             ApplyCountdown(current);
         }
 
-        static string BuildChallengeTitle(ScoreCardPlayer player)
+        // 和 SCU 的换人规则一致：有人挑战中显示他；没有则显示下一位未结束的玩家（等待上场）；
+        // 全部结束后显示最后结束的那位。
+        static ScoreCardPlayer ResolveDisplayPlayer(ScoreCardMatchData matchData)
+        {
+            var players = matchData?.playerList;
+            if (players == null) return null;
+
+            ScoreCardPlayer waiting = null;
+            foreach (var p in players)
+            {
+                if (p == null) continue;
+                if (p.rangeStatus == RangeStatusChallenging) return p;
+                if (waiting == null && p.rangeStatus != RangeStatusFinished && p.rangeStatus != RangeStatusForfeited)
+                    waiting = p;
+            }
+            return waiting ?? matchData.ResolveRangeDisplayPlayer();
+        }
+
+        static string BuildTitle(ScoreCardPlayer player)
         {
             string name = string.IsNullOrEmpty(player.customerName)
                 ? LocalizationManager.S.GetText("200013", player.id)
                 : player.customerName;
-            return $"{name}挑战中";
+            switch (player.rangeStatus)
+            {
+                case RangeStatusChallenging: return $"{name}挑战中";
+                case RangeStatusFinished:
+                case RangeStatusForfeited: return $"{name}挑战结束";
+                default: return $"{name}等待上场";
+            }
         }
 
         void ApplyCountdown(ScoreCardPlayer player)
