@@ -21,7 +21,7 @@ namespace LetsPiu.Character
         // 取 3 约每秒 2.25 圈，接近正常跑步步频，也是改动前 Mock 平均移速下的实际效果
         const float RunPlaybackSpeed = 3f;
         const float ShootHoldSec = 0.3f;
-        const float DieMinSec = 1f;
+        const float DieMinSec = 1.34f;
         const float RunStartRatio = 0.15f;
         const float RunStopRatio = 0.08f;
         static readonly Color TeamBlue = new Color(0.25f, 0.55f, 1f);
@@ -48,6 +48,7 @@ namespace LetsPiu.Character
         int _reviveState;
         float _shootUntil;
         bool _dead;
+        VenueLifeLook _life;
         bool _dieShown;
         float _dieLockUntil;
         bool _moving;
@@ -92,6 +93,9 @@ namespace LetsPiu.Character
             _tintTarget = tintTarget;
             _gaitReferenceSpeed = Mathf.Max(0.1f, gaitReferenceSpeed);
             _animator = GetComponentInChildren<Animator>();
+            _life = GetComponent<VenueLifeLook>();
+            if (_life == null)
+                _life = gameObject.AddComponent<VenueLifeLook>();
             if (_animator != null)
             {
                 _animator.applyRootMotion = false;
@@ -253,6 +257,8 @@ namespace LetsPiu.Character
                 if (!_dead)
                 {
                     _dieLockUntil = Time.time + DieMinSec;
+                    if (_life != null)
+                        _life.OnDied();
                     if (_dieState != 0)
                     {
                         _animator.CrossFade(_dieState, 0.1f, 0);
@@ -289,6 +295,8 @@ namespace LetsPiu.Character
             _dieShown = false;
             if (_dead)
             {
+                if (_life != null)
+                    _life.OnRevived();
                 int reviveTarget = _reviveState != 0 ? _reviveState : _idleState;
                 if (reviveTarget != 0)
                     _animator.CrossFade(reviveTarget, 0.1f, 0);
