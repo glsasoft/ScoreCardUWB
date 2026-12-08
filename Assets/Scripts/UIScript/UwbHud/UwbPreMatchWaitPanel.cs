@@ -44,6 +44,7 @@ namespace LetsPiu.UI
         Vector2 _victoryRest;
         Vector2 _legendRest;
         bool _restCaptured;
+        float _victoryBaseHeight;
         bool _stowing;
         Sequence _stowSeq;
         TMP_Text _victoryTitle;
@@ -332,6 +333,34 @@ namespace LetsPiu.UI
             _victoryTitle.text = "胜利条件";
             _victoryMode.text = "·" + profile.modeDisplayName;
             _victoryBody.text = profile.victoryCondition;
+            FitVictoryFrame();
+        }
+
+        // 正文较长（如生化模式）时向下扩展底框，顶边位置保持不变。
+        void FitVictoryFrame()
+        {
+            if (victory == null)
+                return;
+            if (_victoryBaseHeight <= 0f)
+                _victoryBaseHeight = victory.sizeDelta.y;
+
+            const float bodyTop = 178f * PsdToUi;
+            const float bottomPadding = 22f;
+            float bodyWidth = _victoryBody.rectTransform.sizeDelta.x;
+            float bodyHeight = _victoryBody.GetPreferredValues(_victoryBody.text, bodyWidth, 0f).y;
+            float targetHeight = Mathf.Max(_victoryBaseHeight, bodyTop + bodyHeight + bottomPadding);
+
+            float delta = targetHeight - victory.sizeDelta.y;
+            if (Mathf.Abs(delta) < 0.01f)
+                return;
+
+            float topShift = (1f - victory.pivot.y) * delta;
+            victory.sizeDelta = new Vector2(victory.sizeDelta.x, targetHeight);
+            victory.anchoredPosition -= new Vector2(0f, topShift);
+            _victoryRest -= new Vector2(0f, topShift);
+
+            var bodyRt = _victoryBody.rectTransform;
+            bodyRt.sizeDelta = new Vector2(bodyRt.sizeDelta.x, bodyHeight);
         }
 
         static bool ModeHasRespawn(string modeType)
@@ -356,14 +385,18 @@ namespace LetsPiu.UI
             int teamCount = alliance ? CurrentAllianceTeamCount() : -1;
             _shownTeamCount = teamCount;
 
+            bool soloMode = ScoreCardModeRegistry.Current.modeType
+                == LetsPiu.Common.Network.Model.ScoreCard.ScoreCardGameMode.SpeedShooting;
+            bool showSides = !alliance && !soloMode;
+
             if (red != null)
-                red.gameObject.SetActive(!alliance);
+                red.gameObject.SetActive(showSides);
             if (blue != null)
-                blue.gameObject.SetActive(!alliance);
+                blue.gameObject.SetActive(showSides);
             if (redBase != null)
-                redBase.gameObject.SetActive(!alliance);
+                redBase.gameObject.SetActive(showSides);
             if (blueBase != null)
-                blueBase.gameObject.SetActive(!alliance);
+                blueBase.gameObject.SetActive(showSides);
             if (redZone != null)
                 redZone.gameObject.SetActive(!alliance);
             if (blueZone != null)

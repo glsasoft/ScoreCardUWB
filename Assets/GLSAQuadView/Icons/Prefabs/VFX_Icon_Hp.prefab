@@ -11,7 +11,7 @@ GameObject:
   - component: {fileID: 3794048464518120590}
   - component: {fileID: 788356488595546250}
   - component: {fileID: 2801731452431090639}
-  m_Layer: 0
+  m_Layer: 5
   m_Name: HP
   m_TagString: Untagged
   m_Icon: {fileID: 0}

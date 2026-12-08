@@ -748,6 +748,32 @@ namespace LetsPiu.UI
                 m_FillAmountRenderer = hpImage.GetComponentInChildren<Renderer>(true);
             if (m_FillAmountRenderer != null && m_materialPropertyBlock == null)
                 m_materialPropertyBlock = new MaterialPropertyBlock();
+
+            EnsureUwbHudHpForeground();
+        }
+
+        /// <summary>
+        /// UWB 单屏 HUD 没有 SCU FightPage 的 middle/upper 画布栈：
+        /// 血条前景本是 VFX 网格，但网格子物体常在 Default 层，只进 MainCamera；
+        /// Main 又被剔掉 UI 层后，顶栏上就只剩外层背景 Image。
+        /// 这里把网格拉到与血条 UI 同层，并打开预制体里关掉的 Filled Image 做可靠前景。
+        /// </summary>
+        void EnsureUwbHudHpForeground()
+        {
+            if (hpImage == null)
+                return;
+            if (GetComponentInParent<ScoreCardFightPageBase>() != null)
+                return;
+
+            if (m_FillAmountRenderer != null)
+            {
+                int uiLayer = hpImage.gameObject.layer;
+                if (m_FillAmountRenderer.gameObject.layer != uiLayer)
+                    m_FillAmountRenderer.gameObject.layer = uiLayer;
+            }
+
+            if (!hpImage.enabled)
+                hpImage.enabled = true;
         }
 
         void ApplyHpFillImmediate(float p)

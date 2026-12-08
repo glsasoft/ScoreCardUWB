@@ -77,13 +77,17 @@ namespace LetsPiu.UI.ScoreCardRuntime
             }
 
             Current = this;
+            ScoreCardBattleMockToggle.KillCaptainAction = KillCaptain;
         }
 
         void OnDestroy()
         {
             StopMock();
             if (Current == this)
+            {
                 Current = null;
+                ScoreCardBattleMockToggle.KillCaptainAction = null;
+            }
         }
 
         public void StartMock()
@@ -629,8 +633,50 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 : ScoreCardModeMockHost.ActiveModeType;
         }
 
+        // 超级队长模式：每队编号最小的玩家当队长（type=1），其余普通
+        static int CaptainIdOf(List<int> ids)
+        {
+            int min = 0;
+            for (int i = 0; i < ids.Count; i++)
+            {
+                if (ids[i] > 0 && (min == 0 || ids[i] < min))
+                    min = ids[i];
+            }
+
+            return min;
+        }
+
+        /// <summary>设置面板调用：让红/蓝队长被对方击杀一次（用于测队长死亡爆炸特效），随后走正常复活流程。</summary>
+        public void KillCaptain(bool red)
+        {
+            if (!_running)
+            {
+                Debug.LogWarning($"[{LogTag}] Mock 未运行，无法触发队长死亡");
+                return;
+            }
+
+            if (ActiveModeType() != ScoreCardGameMode.SuperCaptain)
+            {
+                Debug.LogWarning($"[{LogTag}] 当前不是超级队长模式，无队长可杀");
+                return;
+            }
+
+            int victim = CaptainIdOf(red ? _red : _blue);
+            int killer = PickAlive(red ? _blue : _red);
+            if (victim <= 0 || killer <= 0 || BloodOf(victim) <= 0 || !_busy.Add(victim))
+            {
+                Debug.LogWarning($"[{LogTag}] 队长当前已死亡/处理中，稍后再试 victim={victim}");
+                return;
+            }
+
+            var ct = _loopCts != null ? _loopCts.Token : CancellationToken.None;
+            KillThenReviveAsync(killer, victim, !red, ct).Forget();
+            Debug.Log($"[{LogTag}] 手动触发{(red ? "红" : "蓝")}队长死亡 victim={victim} killer={killer}");
+        }
+
         void AppendPlayers(StringBuilder sb, List<int> ids, string teamType, bool aliveAll)
         {
+            int captainId = ActiveModeType() == ScoreCardGameMode.SuperCaptain ? CaptainIdOf(ids) : 0;
             for (int i = 0; i < ids.Count; i++)
             {
                 if (i > 0) sb.Append(',');
@@ -648,7 +694,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 sb.Append("\"assistNum\":0,");
                 sb.Append("\"topKillNum\":").Append(kills).Append(',');
                 sb.Append("\"initBullet\":15,");
-                sb.Append("\"type\":\"0\",");
+                sb.Append("\"type\":\"").Append(id == captainId ? "1" : "0").Append("\",");
                 sb.Append("\"blood\":").Append(blood).Append(',');
                 sb.Append("\"matchScore\":").Append(kills * 10).Append(',');
                 sb.Append("\"killFriendNum\":0,");

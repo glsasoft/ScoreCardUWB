@@ -429,6 +429,15 @@ namespace LetsPiu.Character.Uwb
                                 ? "状态：已随定位 Mock 启动"
                                 : "状态：未启动（点下方「应用」切到 Mock 后生效）",
                             _label);
+
+                        GUILayout.Space(8);
+                        GUILayout.Label("超级队长测试：需选「超队长」模式且 Mock 已开始比赛（赛前等待结束后）", _label);
+                        GUILayout.BeginHorizontal();
+                        if (GUILayout.Button("红队长死亡", _btn, GUILayout.Height(44)))
+                            TriggerCaptainDeath(true);
+                        if (GUILayout.Button("蓝队长死亡", _btn, GUILayout.Height(44)))
+                            TriggerCaptainDeath(false);
+                        GUILayout.EndHorizontal();
                         break;
                 }
 
@@ -1013,6 +1022,19 @@ namespace LetsPiu.Character.Uwb
             _yawDegrees = d.yawDegrees.ToString("0.###");
             _delayTotal = d.presentationDelaySec.ToString("0.##", CultureInfo.InvariantCulture);
             _delayLookahead = d.correctionLookaheadSec.ToString("0.##", CultureInfo.InvariantCulture);
+        }
+
+        void TriggerCaptainDeath(bool red)
+        {
+            string team = red ? "红" : "蓝";
+            if (ScoreCardBattleMockToggle.KillCaptainAction == null)
+            {
+                _status = "比分牌 Mock 未就绪，无法触发" + team + "队长死亡";
+                return;
+            }
+
+            ScoreCardBattleMockToggle.KillCaptainAction(red);
+            _status = "已请求" + team + "队长死亡（需超队长模式 + Mock 运行中）；点 × 关闭设置页观看效果";
         }
 
         void SyncMockBattleModeIndexFromActive()

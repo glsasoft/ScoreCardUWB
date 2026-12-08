@@ -42,6 +42,9 @@ namespace LetsPiu.Character
             public Vector3 smoothVel;
             public bool hasTarget;
             public long lastDeviceTimeMs;
+            /// <summary>比分牌名册里的玩家；无 UWB 包时也保留在出生点。</summary>
+            public bool rosterHeld;
+            public bool hasUwbPose;
         }
 
         public static VenuePlayerSync Current { get; private set; }
@@ -209,8 +212,12 @@ namespace LetsPiu.Character
             _remove.Clear();
             foreach (KeyValuePair<int, Track> pair in _tracks)
             {
-                if (!_seen.Contains(pair.Key))
-                    _remove.Add(pair.Key);
+                if (_seen.Contains(pair.Key))
+                    continue;
+                // 名册占位玩家不依赖本帧 UWB 包，不能被空帧清掉
+                if (pair.Value.rosterHeld)
+                    continue;
+                _remove.Add(pair.Key);
             }
             for (int i = 0; i < _remove.Count; i++)
                 Despawn(_remove[i]);
@@ -223,7 +230,8 @@ namespace LetsPiu.Character
             foreach (KeyValuePair<int, Track> pair in _tracks)
             {
                 Track track = pair.Value;
-                if (now - track.lastPush > removeAfterSeconds)
+                // 名册占位玩家没有 UWB 包，不能按超时清掉
+                if (!track.rosterHeld && now - track.lastPush > removeAfterSeconds)
                     _remove.Add(pair.Key);
                 else if (interpolationDelay <= 0f)
                     PresentLive(track, now);
@@ -234,9 +242,131 @@ namespace LetsPiu.Character
                 Despawn(_remove[i]);
         }
 
+        /// <summary>
+        /// 按比分牌名册保证场上有对应小人：无定位时停在己方出生点附近，有定位后改跟 UWB。
+        /// venueTeam：0=蓝（右上），1=红（左下）。
+        /// </summary>
+        public void SyncRosterPlayers(IReadOnlyList<VenueRosterEntry> roster)
+        {
+            if (_root == null)
+            {
+                var players = new GameObject("Players");
+                players.transform.SetParent(transform, false);
+                _root = players.transform;
+            }
+
+            _seen.Clear();
+            int redSlot = 0;
+            int blueSlot = 0;
+            if (roster != null)
+            {
+                for (int i = 0; i < roster.Count; i++)
+                {
+                    VenueRosterEntry entry = roster[i];
+                    if (entry.id <= 0)
+                        continue;
+                    _seen.Add(entry.id);
+                    int slot = entry.venueTeam == 0 ? blueSlot++ : redSlot++;
+                    EnsureRosterPlayer(entry, slot);
+                }
+            }
+
+            _remove.Clear();
+            foreach (KeyValuePair<int, Track> pair in _tracks)
+            {
+                Track track = pair.Value;
+                if (_seen.Contains(pair.Key))
+                    continue;
+                if (track.rosterHeld && !track.hasUwbPose)
+                    _remove.Add(pair.Key);
+                else
+                    track.rosterHeld = false;
+            }
+            for (int i = 0; i < _remove.Count; i++)
+                Despawn(_remove[i]);
+        }
+
+        void EnsureRosterPlayer(VenueRosterEntry entry, int slotIndex)
+        {
+            Track track = GetOrCreate(entry.id);
+            track.rosterHeld = true;
+            track.lastPush = Time.timeAsDouble;
+            string displayName = string.IsNullOrEmpty(entry.name) ? ("玩家" + entry.id) : entry.name;
+            track.view.SetIdentity(displayName, entry.venueTeam);
+
+            int hp = entry.hp;
+            int maxHp = entry.maxHp > 0 ? entry.maxHp : 100;
+            if (ScoreCardCombatState.TryGet(entry.id, out var combat))
+            {
+                hp = combat.hp;
+                maxHp = combat.maxHp;
+            }
+
+            // 已有 UWB 位姿：只跟定位，名册只负责保住 track、刷新队色/名字
+            if (track.hasUwbPose)
+                return;
+
+            // 已在出生点占位：只刷血量，避免每次名册同步把人拽回
+            if (track.started && track.hasTarget)
+            {
+                ApplyLivePose(track, track.displayWorld, hp, maxHp);
+                if (track.samples.Count > 0)
+                {
+                    Sample s = track.samples[track.samples.Count - 1];
+                    s.hp = hp;
+                    s.maxHp = maxHp;
+                    s.team = entry.venueTeam;
+                    s.name = displayName;
+                    track.samples[track.samples.Count - 1] = s;
+                }
+                return;
+            }
+
+            Vector3 venue = RosterSpawnVenue(entry.venueTeam, slotIndex);
+            Vector3 world = ToWorld(venue);
+            if (snapToGround)
+                world = SnapGround(world, track.view.transform);
+
+            track.samples.Clear();
+            track.samples.Add(new Sample
+            {
+                time = Time.timeAsDouble,
+                pos = world,
+                hp = hp,
+                maxHp = maxHp,
+                team = entry.venueTeam,
+                name = displayName,
+                firing = false
+            });
+            track.presentedTime = Time.timeAsDouble;
+            track.started = true;
+            track.venueVel = Vector3.zero;
+            track.targetWorld = world;
+            track.hasTarget = true;
+            track.displayWorld = world;
+            track.smoothVel = Vector3.zero;
+            ApplyLivePose(track, world, hp, maxHp);
+        }
+
+        // 与 Mock 大炮位置一致：红队左下、蓝队右上（场馆 XZ）
+        static readonly Vector2 RedSpawnXz = new Vector2(10.5f, 4.6f);
+        static readonly Vector2 BlueSpawnXz = new Vector2(-9.4f, -12.1f);
+
+        static Vector3 RosterSpawnVenue(int venueTeam, int slotIndex)
+        {
+            Vector2 home = venueTeam == 0 ? BlueSpawnXz : RedSpawnXz;
+            // 在出生点附近散开，避免全叠在一起
+            float angle = slotIndex * 0.9f;
+            float radius = 0.6f + (slotIndex % 5) * 0.35f;
+            float x = home.x + Mathf.Cos(angle) * radius;
+            float z = home.y + Mathf.Sin(angle) * radius;
+            return new Vector3(x, 0f, z);
+        }
+
         void Accept(VenuePlayerSnapshot snapshot)
         {
             Track track = GetOrCreate(snapshot.id);
+            track.hasUwbPose = true;
             // 优先用快照时间（绕路拐点会略早于终点），否则用本地到达时刻
             double arrival = snapshot.time > 1d ? snapshot.time : Time.timeAsDouble;
             double wallNow = Time.timeAsDouble;

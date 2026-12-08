@@ -104,6 +104,7 @@ namespace LetsPiu.UI
             KillChromeIntro();
             EnsureUiCamera();
             CaptureBaselineIfNeeded();
+            EnsureKillFeed();
             EnsureChromeTargets();
             if (tagTemplate != null)
                 tagTemplate.gameObject.SetActive(false);
@@ -133,9 +134,13 @@ namespace LetsPiu.UI
             if (!uiCamera.gameObject.activeSelf)
                 uiCamera.gameObject.SetActive(true);
 
+            // 模式顶栏里的嵌套 TopCanvas（World/Camera）也要挂 uiCamera；
+            // 只修 root 时，超级队长等顶栏血条网格会落到 MainCamera，被剔掉 UI 层后只剩背景轨。
             foreach (Canvas canvas in UIRoot.S.GetComponentsInChildren<Canvas>(true))
             {
-                if (canvas.isRootCanvas && canvas.renderMode != RenderMode.ScreenSpaceOverlay && canvas.worldCamera != uiCamera)
+                if (canvas.renderMode == RenderMode.ScreenSpaceOverlay)
+                    continue;
+                if (canvas.worldCamera != uiCamera)
                     canvas.worldCamera = uiCamera;
             }
 
@@ -261,6 +266,13 @@ namespace LetsPiu.UI
             }
         }
 
+        void EnsureKillFeed()
+        {
+            var feed = UwbKillFeedHost.EnsureOn(transform);
+            bool fighting = !UwbHudData.IsPreMatchWait;
+            feed?.SetVisibleForFighting(fighting);
+        }
+
         void EnsureChromeTargets()
         {
             if (topBar != null && m_TopRoot == null)
@@ -268,6 +280,8 @@ namespace LetsPiu.UI
 
             if (m_TopRoot != null && m_TopRoot.GetComponent<UwbModeTopBarHost>() == null)
                 m_TopRoot.gameObject.AddComponent<UwbModeTopBarHost>();
+
+            EnsureKillFeed();
 
             if (bottomBar != null && m_BottomRt == null)
                 m_BottomRt = bottomBar.transform as RectTransform;

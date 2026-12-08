@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using LetsPiu.Character;
 using LetsPiu.Common.Network.Model.ScoreCard;
+using LetsPiu.UI;
 using UnityEngine;
 
 namespace LetsPiu.UI.ScoreCardRuntime
@@ -80,6 +81,14 @@ namespace LetsPiu.UI.ScoreCardRuntime
             // 倒计时 / 复活秒数按时间轴每帧刷新；MQTT 事件稀疏时否则会卡住。
             TickRemainSeconds(match);
             TickPlayerStatsHud(match);
+
+            // S4 早于 VenuePlayerSync 就绪、或空 UWB 帧误清后，周期性补齐名册占位
+            if (match != null && VenuePlayerSync.Current != null)
+            {
+                int expected = UwbHudData.ExpectedRoster;
+                if (expected <= 0 || VenuePlayerSync.Current.PlayerCount < expected)
+                    SyncVenueRosterFromMatch(match);
+            }
         }
 
         static void OnCombatCue(ScoreCardCombatCue cue)
@@ -196,6 +205,14 @@ namespace LetsPiu.UI.ScoreCardRuntime
             bool kill = string.Equals(shoot.type, ScoreCardShootEventType.Kill, StringComparison.OrdinalIgnoreCase)
                         || (shoot.victim != null && shoot.victim.blood.HasValue && shoot.victim.blood.Value <= 0);
             Emit(kill ? ScoreCardCombatCueType.ShootKill : ScoreCardCombatCueType.ShootHit, shooterId, victimId, TeamOf(match, shooterId));
+            if (kill)
+                PushKillFeed(cmd, () =>
+                {
+                    var killer = ScoreCardPlayerMergeUtil.FindPlayer(match, shooterId);
+                    var death = ScoreCardPlayerMergeUtil.FindPlayer(match, victimId);
+                    if (killer != null && death != null)
+                        UwbKillFeedHost.Current?.AddOneKillInfo(killer, death);
+                });
         }
 
         void ApplyRevive(ScoreCardCommand cmd)
@@ -233,6 +250,12 @@ namespace LetsPiu.UI.ScoreCardRuntime
 
             int victimId = tower.victim != null ? tower.victim.ResolvePlayerId() : 0;
             Emit(ScoreCardCombatCueType.TowerKill, 0, victimId, TeamOf(match, victimId));
+            PushKillFeed(cmd, () =>
+            {
+                var victim = ScoreCardPlayerMergeUtil.FindPlayer(match, victimId);
+                if (victim != null)
+                    UwbKillFeedHost.Current?.AddOneTowerKillInfo(victim);
+            });
         }
 
         void ApplyMultiKill(ScoreCardCommand cmd)
@@ -251,6 +274,12 @@ namespace LetsPiu.UI.ScoreCardRuntime
             var shooter = multi.ResolveShooter();
             int id = shooter != null ? shooter.ResolvePlayerId() : 0;
             Emit(ScoreCardCombatCueType.MultiKill, id, 0, TeamOf(match, id));
+            PushKillFeed(cmd, () =>
+            {
+                var player = ScoreCardPlayerMergeUtil.FindPlayer(match, id);
+                if (player != null)
+                    UwbKillFeedHost.Current?.AddOneHighlightInfo(player, multi.comboCount);
+            });
         }
 
         void ApplyFirstBlood(ScoreCardCommand cmd)
@@ -270,6 +299,41 @@ namespace LetsPiu.UI.ScoreCardRuntime
             var killer = first.ResolveKiller();
             int id = killer != null ? killer.ResolvePlayerId() : 0;
             Emit(ScoreCardCombatCueType.MultiKill, id, 0, TeamOf(match, id));
+            PushKillFeed(cmd, () =>
+            {
+                var player = ScoreCardPlayerMergeUtil.FindPlayer(match, id);
+                if (player != null)
+                    UwbKillFeedHost.Current?.AddOneHighlightInfo(player, 1);
+            });
+        }
+
+        static void PushKillFeed(ScoreCardCommand cmd, Action push)
+        {
+            if (push == null)
+                return;
+
+            // 赛前可能把击杀条 SetActive(false) 清掉了 Current；开战推条前再确保一次
+            var feed = UwbKillFeedHost.Current;
+            if (feed == null)
+            {
+                var hud = UnityEngine.Object.FindObjectOfType<UwbGameHudPanel>(true);
+                if (hud != null)
+                    feed = UwbKillFeedHost.EnsureOn(hud.transform);
+            }
+
+            if (feed == null)
+                return;
+
+            if (!feed.gameObject.activeSelf)
+                feed.SetVisibleForFighting(true);
+
+            float presentDelay = VenuePlayerSync.Current != null
+                ? VenuePlayerSync.Current.interpolationDelay
+                : DefaultDisplayBufferSec;
+            // 迟到 2 秒只计网络/排队真实滞后，不含 UWB 对齐用的展示延迟（常见 2.5s）
+            if (feed.ShouldDropLate(cmd != null ? cmd.serverTimestamp : 0, presentDelay))
+                return;
+            push();
         }
 
         void ApplyBuffCaptured(ScoreCardCommand cmd, bool isRed)
@@ -359,6 +423,58 @@ namespace LetsPiu.UI.ScoreCardRuntime
 
             TickRemainSeconds(match);
             TickPlayerStatsHud(match);
+            SyncVenueRosterFromMatch(match);
+        }
+
+        static readonly List<VenueRosterEntry> s_RosterBuf = new List<VenueRosterEntry>(64);
+
+        /// <summary>
+        /// 无 UWB 定位时也按名册在出生点生成/保留小人，底栏卡片才有数据源。
+        /// </summary>
+        static void SyncVenueRosterFromMatch(ScoreCardMatchData match)
+        {
+            var sync = VenuePlayerSync.Current;
+            if (sync == null || match == null)
+                return;
+
+            match.SyncTeamListAliases();
+            s_RosterBuf.Clear();
+            AppendRosterPlayers(match.playerList, s_RosterBuf);
+            if (s_RosterBuf.Count == 0)
+            {
+                AppendRosterPlayers(match.team1List ?? match.redTeamList, s_RosterBuf);
+                AppendRosterPlayers(match.team2List ?? match.blueTeamList, s_RosterBuf);
+                AppendRosterPlayers(match.team3List ?? match.greenTeamList, s_RosterBuf);
+                AppendRosterPlayers(match.team4List ?? match.yellowTeamList, s_RosterBuf);
+                AppendRosterPlayers(match.team5List ?? match.purpleTeamList, s_RosterBuf);
+            }
+
+            if (UwbHudData.ExpectedRoster != s_RosterBuf.Count && s_RosterBuf.Count > 0)
+                UwbHudData.NotifyNewMatchRoster(s_RosterBuf.Count);
+
+            sync.SyncRosterPlayers(s_RosterBuf);
+        }
+
+        static void AppendRosterPlayers(List<ScoreCardPlayer> source, List<VenueRosterEntry> dst)
+        {
+            if (source == null)
+                return;
+            for (int i = 0; i < source.Count; i++)
+            {
+                var p = source[i];
+                if (p == null || p.id <= 0)
+                    continue;
+                // ScoreCard teamType 0=红 → venue 1；其余默认蓝 venue 0
+                int venueTeam = string.Equals(p.teamType, "0", StringComparison.Ordinal) ? 1 : 0;
+                dst.Add(new VenueRosterEntry
+                {
+                    id = p.id,
+                    name = p.customerName,
+                    venueTeam = venueTeam,
+                    hp = p.blood,
+                    maxHp = p.initBlood > 0 ? p.initBlood : 100,
+                });
+            }
         }
 
         static void TickRemainSeconds(ScoreCardMatchData match)

@@ -60,6 +60,7 @@ namespace LetsPiu.UI.ScoreCardCommon
         [SerializeField] Sprite saviorBarSprite;
         [SerializeField] Sprite zombieBarSprite;
 
+        Camera m_FillCamera;
         bool m_OrderApplied;
         int m_LastHumanAlive = -1;
         int m_LastZombieAlive = -1;
@@ -97,9 +98,14 @@ namespace LetsPiu.UI.ScoreCardCommon
         {
             ApplyCanvasOrder();
             yield return null;
-            PrepareFillMesh(humanFillEffect);
-            PrepareFillMesh(saviorFillEffect);
-            PrepareFillMesh(zombieFillEffect);
+            while (m_FillCamera == null)
+            {
+                m_FillCamera = fillCanvas != null && fillCanvas.worldCamera != null ? fillCanvas.worldCamera : Camera.main;
+                if (m_FillCamera == null) yield return null;
+            }
+            PushFillMeshBehindCanvas(humanFillEffect);
+            PushFillMeshBehindCanvas(saviorFillEffect);
+            PushFillMeshBehindCanvas(zombieFillEffect);
 
             //SetFillEffectPosition(humanFillEffect, redFillImage);
             //SetFillEffectPosition(saviorFillEffect, redFillImage);
@@ -123,21 +129,20 @@ namespace LetsPiu.UI.ScoreCardCommon
 
             if (redFillImage != null) redFillImage.enabled = false;
             if (blueFillImage != null) blueFillImage.enabled = false;
-            PrepareFillMesh(humanFillEffect);
-            PrepareFillMesh(saviorFillEffect);
-            PrepareFillMesh(zombieFillEffect);
         }
 
-        static void PrepareFillMesh(GameObject effect)
+        const float FillMeshPushScale = 1.3f;
+
+        // 进度条是带厚度的 3D 网格：保持原始厚度（还原圆角/边缘渐变），
+        // 沿相机视线整体放大并推到 UI 平面之后，屏幕大小不变且不遮挡文字与图标。
+        void PushFillMeshBehindCanvas(GameObject effect)
         {
-            if (effect == null) return;
-            foreach (var renderer in effect.GetComponentsInChildren<Renderer>(true))
-            {
-                renderer.sortingOrder = 0;
-                var mat = renderer.material;
-                if (mat != null)
-                    mat.renderQueue = 2500;
-            }
+            if (effect == null || m_FillCamera == null) return;
+            Transform root = effect.transform;
+            Vector3 camPos = m_FillCamera.transform.position;
+            Vector3 s = root.localScale;
+            root.localScale = new Vector3(s.x * FillMeshPushScale, s.y * FillMeshPushScale, s.x * FillMeshPushScale);
+            root.position = camPos + (root.position - camPos) * FillMeshPushScale;
         }
 
         void SetFillEffectPosition(GameObject target, Image referenceImage)

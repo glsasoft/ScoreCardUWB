@@ -2,6 +2,7 @@
 using System.IO;
 using LetsPiu.Base;
 using UnityEngine;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.UI;
 
 namespace LetsPiu.UI.ScoreCardCommon
@@ -245,7 +246,7 @@ namespace LetsPiu.UI.ScoreCardCommon
             GL.Clear(true, true, Color.clear);
             RenderTexture.active = previous;
             cam.targetTexture = rt;
-            cam.Render();
+            RenderCameraStandalone(cam);
 
             var tex = new Texture2D(rect.width, rect.height, TextureFormat.RGBA32, false);
             RenderTexture.active = rt;
@@ -258,6 +259,34 @@ namespace LetsPiu.UI.ScoreCardCommon
             string path = saveToDisk && Application.isEditor ? SavePng(tex, tag) : "未保存";
             Debug.Log($"[CaptainDeadCardSnapshot] {captureName} 截取{tag}图，相机={cam.name}，区域=({rect.x},{rect.y},{rect.width},{rect.height})，路径={path}");
             return tex;
+        }
+
+        // UWB 的 UICamera 是 URP Overlay 相机，单独 Render() 会被 URP 直接跳过，截图只剩透明黑。
+        // 截图瞬间临时改成 Base 并清成透明，渲染完立刻还原，同一帧内屏幕上看不到变化。
+        static void RenderCameraStandalone(Camera cam)
+        {
+            var data = cam.GetUniversalAdditionalCameraData();
+            if (data == null || data.renderType != CameraRenderType.Overlay)
+            {
+                cam.Render();
+                return;
+            }
+
+            CameraClearFlags oldFlags = cam.clearFlags;
+            Color oldColor = cam.backgroundColor;
+            data.renderType = CameraRenderType.Base;
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = Color.clear;
+            try
+            {
+                cam.Render();
+            }
+            finally
+            {
+                data.renderType = CameraRenderType.Overlay;
+                cam.clearFlags = oldFlags;
+                cam.backgroundColor = oldColor;
+            }
         }
 
         // mask 贴图不可读，先 Blit 缩放到目标尺寸的 RT，再读回 alpha。

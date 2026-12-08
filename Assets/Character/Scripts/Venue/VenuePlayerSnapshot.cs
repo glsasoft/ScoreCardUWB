@@ -32,4 +32,14 @@ namespace LetsPiu.Character
         [NonSerialized] public float velY;
         [NonSerialized] public float velZ;
     }
+
+    /// <summary>比分牌名册同步到场馆用的轻量条目（无 UWB 定位时也能生成小人）。</summary>
+    public struct VenueRosterEntry
+    {
+        public int id;
+        public string name;
+        public int venueTeam;
+        public int hp;
+        public int maxHp;
+    }
 }

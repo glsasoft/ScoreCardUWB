@@ -21,6 +21,9 @@ namespace LetsPiu.Character.Uwb
         /// <summary>UI Host 注册：切换 modeType，若 Mock 已在跑则立刻重开。</summary>
         public static Action<string> SetActiveModeTypeAction;
 
+        /// <summary>超级队长测试：参数 true=红队长死亡，false=蓝队长死亡。UI 侧 Mock 注册。</summary>
+        public static Action<bool> KillCaptainAction;
+
         static bool? s_Pending;
 
         /// <summary>与定位 Mock 绑定：开定位 Mock 则开当前模式的比分牌 Mock，反之亦然。</summary>

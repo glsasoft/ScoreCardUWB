@@ -94,6 +94,14 @@ namespace LetsPiu.UI.ScoreCardCommon
             if (baseOrder <= 0) return;
 
             m_OrderApplied = true;
+            // 嵌套 World/Camera Canvas 必须跟 HUD 的 uiCamera，血条网格才进同一路渲染
+            if (UIRoot.S != null && UIRoot.S.uiCamera != null
+                && topCanvas.renderMode != RenderMode.ScreenSpaceOverlay)
+            {
+                topCanvas.overrideSorting = true;
+                topCanvas.worldCamera = UIRoot.S.uiCamera;
+            }
+
             List<Renderer> renderers = new List<Renderer>();
             int order1 = EffectUtility.SetEffectOrder(redCaptainBgEffect, baseOrder, renderers);
             int order2 = EffectUtility.SetEffectOrder(blueCaptainBgEffect, baseOrder, renderers);
