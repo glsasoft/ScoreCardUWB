@@ -3,14 +3,12 @@ using UnityEngine;
 namespace LetsPiu.UI
 {
     /// <summary>
-    /// 赛前：Virtual Camera 抬到俯视高度，子 Main Camera 用透视俯视；
-    /// 进赛：从俯视平滑过渡到比赛斜视（避免瞬间跳切闪烁）。
+    /// 赛前：Virtual Camera 抬到俯视高度；离开赛前由开赛运镜接手，不再做俯视→斜视过渡。
     /// </summary>
     public static class UwbPrematchMapCamera
     {
         const string VirtualCameraPath = "/SceneBase/Virtual Camera";
 
-        // X：90=正上方垂直俯视，越小越斜（比赛默认约 59）
         static readonly Vector3 FlatEuler = new Vector3(90f, 180f, 0f);
         const float FlatHeight = 90f;
         const float FlatZ = 0f;
@@ -20,15 +18,7 @@ namespace LetsPiu.UI
         static readonly Vector3 MatchEuler = new Vector3(59f, 180f, 0f);
         const float MatchFov = 40f;
 
-        // 赛前 → 比赛视角过渡时长
-        const float TransitionDuration = 1.2f;
-
         static bool s_Applied;
-        static bool s_Blending;
-        static float s_BlendT;
-        static Vector3 s_BlendFromPos;
-        static Quaternion s_BlendFromRot;
-        static float s_BlendFromFov;
 
         static Transform s_Vcam;
         static Camera s_Cam;
@@ -39,11 +29,11 @@ namespace LetsPiu.UI
 
         static GameObject s_KeeperGo;
 
+        public static bool IsFlatActive => s_Applied;
+
         public static void ApplyFlatMapView()
         {
-            // 若正在过渡回比赛视角，先打断
-            s_Blending = false;
-            s_BlendT = 0f;
+            UwbOpeningCamera.CancelKeepPose();
 
             if (!Resolve())
                 return;
@@ -58,11 +48,23 @@ namespace LetsPiu.UI
             ApplyFlat();
         }
 
+        /// <summary>停止俯视锁定，保留当前机位，交给开赛运镜。</summary>
+        public static void ReleaseFlatKeep()
+        {
+            if (!s_Applied)
+                return;
+
+            s_Applied = false;
+            DestroyKeeper();
+            // Global Volume 仍关着，等运镜结束再开
+            s_Vcam = null;
+            s_Cam = null;
+        }
+
+        /// <summary>中止俯视/运镜，立刻回到比赛斜视（关面板、销毁等清理路径）。</summary>
         public static void RestoreDefaultView()
         {
-            // 已在过渡 / 已是比赛视角：幂等
-            if (s_Blending)
-                return;
+            UwbOpeningCamera.StopAndSnapMatch();
 
             if (!s_Applied)
             {
@@ -84,64 +86,6 @@ namespace LetsPiu.UI
             }
 
             s_Applied = false;
-            s_BlendFromPos = s_Vcam.position;
-            s_BlendFromRot = s_Vcam.rotation;
-            s_BlendFromFov = s_Cam != null ? s_Cam.fieldOfView : MatchFov;
-            s_BlendT = 0f;
-            s_Blending = true;
-            EnsureKeeper();
-            // Global Volume 等过渡结束再开，避免中途景深突变
-        }
-
-        public static void TickKeep()
-        {
-            if (s_Applied)
-            {
-                if (s_Vcam == null || s_Cam == null)
-                    Resolve();
-                ApplyFlat();
-                return;
-            }
-
-            if (!s_Blending)
-            {
-                DestroyKeeper();
-                return;
-            }
-
-            if (s_Vcam == null || s_Cam == null)
-            {
-                if (!Resolve())
-                {
-                    FinishBlend();
-                    return;
-                }
-            }
-
-            s_BlendT += Time.deltaTime / TransitionDuration;
-            float u = Mathf.Clamp01(s_BlendT);
-            // SmoothStep：起停更柔和
-            float t = u * u * (3f - 2f * u);
-
-            s_Vcam.position = Vector3.Lerp(s_BlendFromPos, MatchPosition, t);
-            s_Vcam.rotation = Quaternion.Slerp(s_BlendFromRot, Quaternion.Euler(MatchEuler), t);
-
-            if (s_Cam != null)
-            {
-                if (!s_Cam.gameObject.activeSelf)
-                    s_Cam.gameObject.SetActive(true);
-                s_Cam.orthographic = false;
-                s_Cam.fieldOfView = Mathf.Lerp(s_BlendFromFov, MatchFov, t);
-            }
-
-            if (u >= 1f)
-                FinishBlend();
-        }
-
-        static void FinishBlend()
-        {
-            s_Blending = false;
-            s_BlendT = 0f;
             ApplyMatch();
             RestoreGlobalVolume();
             DestroyKeeper();
@@ -149,12 +93,46 @@ namespace LetsPiu.UI
             s_Cam = null;
         }
 
+        /// <summary>开赛：从当前俯视接到红→蓝→中运镜，再落到比赛斜视。</summary>
+        public static void PlayOpeningThenMatch()
+        {
+            if (!s_Applied && !Resolve())
+            {
+                RestoreDefaultView();
+                return;
+            }
+
+            // 先停俯视锁定，保留当前位姿给运镜做进入过渡
+            if (s_Applied)
+                ReleaseFlatKeep();
+            else if (!Resolve())
+            {
+                RestoreDefaultView();
+                return;
+            }
+
+            // 运镜播完后由 Opening 落到比赛机位；这里先挂一个收尾回调式恢复 Volume
+            // Opening 结束后没有回调，用 Keeper 轮询 IsPlaying
+            EnsureOpeningWatch();
+            UwbOpeningCamera.PlayFromCurrent();
+        }
+
+        public static void TickKeep()
+        {
+            if (!s_Applied)
+                return;
+
+            if (s_Vcam == null || s_Cam == null)
+                Resolve();
+            ApplyFlat();
+        }
+
         static void ApplyFlat()
         {
             if (s_Vcam != null)
             {
-                s_Vcam.position = new Vector3(0f, FlatHeight, FlatZ);
-                s_Vcam.rotation = Quaternion.Euler(FlatEuler);
+                s_Vcam.localPosition = new Vector3(0f, FlatHeight, FlatZ);
+                s_Vcam.localRotation = Quaternion.Euler(FlatEuler);
             }
 
             if (s_Cam == null)
@@ -173,8 +151,8 @@ namespace LetsPiu.UI
         {
             if (s_Vcam != null)
             {
-                s_Vcam.position = MatchPosition;
-                s_Vcam.rotation = Quaternion.Euler(MatchEuler);
+                s_Vcam.localPosition = MatchPosition;
+                s_Vcam.localRotation = Quaternion.Euler(MatchEuler);
             }
 
             if (s_Cam == null)
@@ -208,6 +186,31 @@ namespace LetsPiu.UI
             s_KeeperGo.SetActive(false);
             Object.Destroy(s_KeeperGo);
             s_KeeperGo = null;
+        }
+
+        static GameObject s_OpeningWatchGo;
+
+        static void EnsureOpeningWatch()
+        {
+            if (s_OpeningWatchGo == null)
+            {
+                s_OpeningWatchGo = new GameObject("UwbOpeningVolumeWatch");
+                Object.DontDestroyOnLoad(s_OpeningWatchGo);
+                s_OpeningWatchGo.AddComponent<UwbOpeningVolumeWatch>();
+            }
+
+            s_OpeningWatchGo.SetActive(true);
+        }
+
+        internal static void OnOpeningFinished()
+        {
+            RestoreGlobalVolume();
+            if (s_OpeningWatchGo != null)
+            {
+                s_OpeningWatchGo.SetActive(false);
+                Object.Destroy(s_OpeningWatchGo);
+                s_OpeningWatchGo = null;
+            }
         }
 
         static void DisableGlobalVolume()
@@ -304,6 +307,23 @@ namespace LetsPiu.UI
         void LateUpdate()
         {
             UwbPrematchMapCamera.TickKeep();
+        }
+    }
+
+    sealed class UwbOpeningVolumeWatch : MonoBehaviour
+    {
+        bool m_SawPlaying;
+
+        void LateUpdate()
+        {
+            if (UwbOpeningCamera.IsPlaying)
+            {
+                m_SawPlaying = true;
+                return;
+            }
+
+            if (m_SawPlaying)
+                UwbPrematchMapCamera.OnOpeningFinished();
         }
     }
 }

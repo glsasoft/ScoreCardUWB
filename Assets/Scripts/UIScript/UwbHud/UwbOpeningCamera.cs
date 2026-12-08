@@ -1,0 +1,409 @@
+using UnityEngine;
+
+namespace LetsPiu.UI
+{
+    /// <summary>
+    /// 开赛运镜：赛前俯视 → Cam_red → Cam_blue → Cam_mid → 比赛斜视。
+    /// 段与段之间用约 0.5 秒位姿插值，避免硬切跳帧。
+    /// </summary>
+    public static class UwbOpeningCamera
+    {
+        const string ConfigResourcePath = "UwbOpeningCameraConfig";
+        const string VirtualCameraPath = "/SceneBase/Virtual Camera";
+        const float CutBlendDuration = 0.5f;
+        const float EnterBlendDuration = 0.5f;
+        const float ExitBlendDuration = 0.5f;
+
+        static readonly Vector3 MatchPosition = new Vector3(0f, 69f, 44f);
+        static readonly Vector3 MatchEuler = new Vector3(59f, 180f, 0f);
+        const float MatchFov = 40f;
+
+        enum Phase
+        {
+            Idle,
+            EnterBlend,
+            PlayClip,
+            CutBlend,
+            ExitBlend,
+        }
+
+        static Phase s_Phase;
+        static int s_ClipIndex;
+        static float s_PhaseT;
+        static float s_ClipTime;
+        static Vector3 s_BlendFromPos;
+        static Quaternion s_BlendFromRot;
+        static Vector3 s_BlendToPos;
+        static Quaternion s_BlendToRot;
+        static float s_BlendDuration;
+        static AnimationClip[] s_Clips;
+        static bool s_Playing;
+
+        static Transform s_Vcam;
+        static Camera s_Cam;
+        static Animator s_Animator;
+        static bool s_AnimatorWasEnabled;
+        static GameObject s_KeeperGo;
+
+        public static bool IsPlaying => s_Playing;
+
+        public static void PlayFromCurrent()
+        {
+            if (s_Playing)
+                return;
+            if (!Resolve())
+            {
+                SnapMatch();
+                return;
+            }
+
+            if (!EnsureClips())
+            {
+                SnapMatch();
+                return;
+            }
+
+            DisableAnimator();
+            EnsureKeeper();
+            s_Playing = true;
+            s_ClipIndex = 0;
+            BeginBlend(
+                s_Vcam.localPosition,
+                s_Vcam.localRotation,
+                PoseAt(s_Clips[0], 0f),
+                EnterBlendDuration,
+                Phase.EnterBlend);
+            ApplyFov();
+        }
+
+        public static void StopAndSnapMatch()
+        {
+            if (!s_Playing && s_KeeperGo == null)
+            {
+                if (Resolve())
+                    ApplyMatchPose();
+                return;
+            }
+
+            Finish(true);
+        }
+
+        /// <summary>停掉运镜，不改当前机位（赛前重新进俯视时用）。</summary>
+        public static void CancelKeepPose()
+        {
+            if (!s_Playing && s_KeeperGo == null)
+                return;
+            s_Playing = false;
+            s_Phase = Phase.Idle;
+            RestoreAnimator();
+            DestroyKeeper();
+            s_Vcam = null;
+            s_Cam = null;
+        }
+
+        public static void Tick()
+        {
+            if (!s_Playing)
+                return;
+
+            if (s_Vcam == null || s_Cam == null)
+            {
+                if (!Resolve())
+                {
+                    Finish(true);
+                    return;
+                }
+
+                DisableAnimator();
+            }
+
+            float dt = Time.deltaTime;
+            switch (s_Phase)
+            {
+                case Phase.EnterBlend:
+                case Phase.CutBlend:
+                case Phase.ExitBlend:
+                    TickBlend(dt);
+                    break;
+                case Phase.PlayClip:
+                    TickPlay(dt);
+                    break;
+                default:
+                    Finish(true);
+                    break;
+            }
+        }
+
+        static void TickBlend(float dt)
+        {
+            s_PhaseT += dt / Mathf.Max(0.01f, s_BlendDuration);
+            float u = Mathf.Clamp01(s_PhaseT);
+            float t = u * u * (3f - 2f * u);
+            s_Vcam.localPosition = Vector3.Lerp(s_BlendFromPos, s_BlendToPos, t);
+            s_Vcam.localRotation = Quaternion.Slerp(s_BlendFromRot, s_BlendToRot, t);
+            ApplyFov();
+            if (u < 1f)
+                return;
+
+            if (s_Phase == Phase.ExitBlend)
+            {
+                Finish(false);
+                return;
+            }
+
+            if (s_Phase == Phase.EnterBlend || s_Phase == Phase.CutBlend)
+            {
+                s_ClipTime = 0f;
+                s_Phase = Phase.PlayClip;
+                SampleClip(s_Clips[s_ClipIndex], 0f);
+            }
+        }
+
+        static void TickPlay(float dt)
+        {
+            AnimationClip clip = s_Clips[s_ClipIndex];
+            float len = Mathf.Max(0.01f, clip.length);
+            s_ClipTime += dt;
+            if (s_ClipTime < len)
+            {
+                SampleClip(clip, s_ClipTime);
+                return;
+            }
+
+            SampleClip(clip, len);
+            s_ClipIndex++;
+            if (s_ClipIndex < s_Clips.Length)
+            {
+                Pose end = CapturePose();
+                Pose next = PoseAt(s_Clips[s_ClipIndex], 0f);
+                BeginBlend(end.pos, end.rot, next, CutBlendDuration, Phase.CutBlend);
+                return;
+            }
+
+            Pose last = CapturePose();
+            BeginBlend(
+                last.pos,
+                last.rot,
+                new Pose { pos = MatchPosition, rot = Quaternion.Euler(MatchEuler) },
+                ExitBlendDuration,
+                Phase.ExitBlend);
+        }
+
+        static void BeginBlend(Vector3 fromPos, Quaternion fromRot, Pose to, float duration, Phase phase)
+        {
+            s_BlendFromPos = fromPos;
+            s_BlendFromRot = fromRot;
+            s_BlendToPos = to.pos;
+            s_BlendToRot = to.rot;
+            s_BlendDuration = duration;
+            s_PhaseT = 0f;
+            s_Phase = phase;
+        }
+
+        static void Finish(bool snap)
+        {
+            s_Playing = false;
+            s_Phase = Phase.Idle;
+            if (Resolve())
+            {
+                if (snap)
+                    ApplyMatchPose();
+                else
+                    ApplyMatchPose();
+            }
+
+            RestoreAnimator();
+            DestroyKeeper();
+            s_Vcam = null;
+            s_Cam = null;
+        }
+
+        static void ApplyMatchPose()
+        {
+            if (s_Vcam != null)
+            {
+                s_Vcam.localPosition = MatchPosition;
+                s_Vcam.localRotation = Quaternion.Euler(MatchEuler);
+            }
+
+            ApplyFov();
+        }
+
+        static void SnapMatch()
+        {
+            if (Resolve())
+                ApplyMatchPose();
+            RestoreAnimator();
+            DestroyKeeper();
+            s_Playing = false;
+            s_Phase = Phase.Idle;
+            s_Vcam = null;
+            s_Cam = null;
+        }
+
+        static void ApplyFov()
+        {
+            if (s_Cam == null)
+                return;
+            if (!s_Cam.gameObject.activeSelf)
+                s_Cam.gameObject.SetActive(true);
+            s_Cam.ResetProjectionMatrix();
+            s_Cam.usePhysicalProperties = false;
+            s_Cam.orthographic = false;
+            s_Cam.fieldOfView = MatchFov;
+        }
+
+        static void SampleClip(AnimationClip clip, float time)
+        {
+            if (clip == null || s_Vcam == null)
+                return;
+            clip.SampleAnimation(s_Vcam.gameObject, Mathf.Clamp(time, 0f, clip.length));
+            ApplyFov();
+        }
+
+        struct Pose
+        {
+            public Vector3 pos;
+            public Quaternion rot;
+        }
+
+        static Pose CapturePose()
+        {
+            return new Pose
+            {
+                pos = s_Vcam.localPosition,
+                rot = s_Vcam.localRotation,
+            };
+        }
+
+        static Pose PoseAt(AnimationClip clip, float time)
+        {
+            if (clip == null || s_Vcam == null)
+                return CapturePose();
+
+            Vector3 pos = s_Vcam.localPosition;
+            Quaternion rot = s_Vcam.localRotation;
+            clip.SampleAnimation(s_Vcam.gameObject, Mathf.Clamp(time, 0f, clip.length));
+            Pose p = CapturePose();
+            s_Vcam.localPosition = pos;
+            s_Vcam.localRotation = rot;
+            return p;
+        }
+
+        static bool EnsureClips()
+        {
+            if (s_Clips != null && s_Clips.Length == 3
+                && s_Clips[0] != null && s_Clips[1] != null && s_Clips[2] != null)
+                return true;
+
+            var cfg = Resources.Load<UwbOpeningCameraConfig>(ConfigResourcePath);
+            if (cfg == null || cfg.camRed == null || cfg.camBlue == null || cfg.camMid == null)
+            {
+                Debug.LogWarning("[UwbOpeningCamera] 缺少 Resources/UwbOpeningCameraConfig 或三段动画引用");
+                return false;
+            }
+
+            // 顺序：红近景 → 蓝近景 → 中间鸟瞰
+            s_Clips = new[] { cfg.camRed, cfg.camBlue, cfg.camMid };
+            return true;
+        }
+
+        static void DisableAnimator()
+        {
+            if (s_Vcam == null)
+                return;
+            s_Animator = s_Vcam.GetComponent<Animator>();
+            if (s_Animator == null)
+                s_Animator = s_Vcam.GetComponentInChildren<Animator>(true);
+            if (s_Animator == null)
+                return;
+            s_AnimatorWasEnabled = s_Animator.enabled;
+            s_Animator.enabled = false;
+        }
+
+        static void RestoreAnimator()
+        {
+            if (s_Animator != null)
+                s_Animator.enabled = s_AnimatorWasEnabled;
+            s_Animator = null;
+        }
+
+        static void EnsureKeeper()
+        {
+            if (s_KeeperGo == null)
+            {
+                s_KeeperGo = new GameObject("UwbOpeningCameraKeeper");
+                Object.DontDestroyOnLoad(s_KeeperGo);
+                s_KeeperGo.AddComponent<UwbOpeningCameraKeeper>();
+            }
+
+            s_KeeperGo.SetActive(true);
+        }
+
+        static void DestroyKeeper()
+        {
+            if (s_KeeperGo == null)
+                return;
+            s_KeeperGo.SetActive(false);
+            Object.Destroy(s_KeeperGo);
+            s_KeeperGo = null;
+        }
+
+        static bool Resolve()
+        {
+            GameObject go = GameObject.Find(VirtualCameraPath);
+            if (go == null)
+                go = GameObject.Find("Virtual Camera");
+            if (go == null)
+                go = FindInLoadedScenes("Virtual Camera");
+            if (go == null)
+                return false;
+
+            s_Vcam = go.transform;
+            s_Cam = go.GetComponentInChildren<Camera>(true);
+            return s_Vcam != null && s_Cam != null;
+        }
+
+        static GameObject FindInLoadedScenes(string name)
+        {
+            int sceneCount = UnityEngine.SceneManagement.SceneManager.sceneCount;
+            for (int s = 0; s < sceneCount; s++)
+            {
+                var scene = UnityEngine.SceneManagement.SceneManager.GetSceneAt(s);
+                if (!scene.isLoaded)
+                    continue;
+                GameObject[] roots = scene.GetRootGameObjects();
+                for (int i = 0; i < roots.Length; i++)
+                {
+                    Transform found = FindChildRecursive(roots[i].transform, name);
+                    if (found != null)
+                        return found.gameObject;
+                }
+            }
+
+            return null;
+        }
+
+        static Transform FindChildRecursive(Transform parent, string name)
+        {
+            if (parent.name == name)
+                return parent;
+            for (int i = 0; i < parent.childCount; i++)
+            {
+                Transform found = FindChildRecursive(parent.GetChild(i), name);
+                if (found != null)
+                    return found;
+            }
+
+            return null;
+        }
+    }
+
+    sealed class UwbOpeningCameraKeeper : MonoBehaviour
+    {
+        void LateUpdate()
+        {
+            UwbOpeningCamera.Tick();
+        }
+    }
+}

@@ -114,7 +114,9 @@ namespace LetsPiu.UI
             KillStowTween();
             _stowing = false;
             VenuePrematchLook.SetActive(false);
-            UwbPrematchMapCamera.RestoreDefaultView();
+            // 开赛运镜进行中时不要打断；其它关闭路径才回比赛机位
+            if (!UwbOpeningCamera.IsPlaying)
+                UwbPrematchMapCamera.RestoreDefaultView();
             if (UwbHudData.IsPreMatchWait)
                 UwbHudData.Phase = UwbHudPhase.Fighting;
             base.OnClose();
@@ -137,7 +139,8 @@ namespace LetsPiu.UI
         {
             KillStowTween();
             VenuePrematchLook.SetActive(false);
-            UwbPrematchMapCamera.RestoreDefaultView();
+            if (!UwbOpeningCamera.IsPlaying)
+                UwbPrematchMapCamera.RestoreDefaultView();
         }
 
         /// <summary>S1 / 历史 S1-1、S1-2 / 任意 S2-x。</summary>
@@ -199,7 +202,7 @@ namespace LetsPiu.UI
             _stowing = true;
             EnsureStowTargets();
             VenuePrematchLook.SetActive(false);
-            UwbPrematchMapCamera.RestoreDefaultView();
+            UwbPrematchMapCamera.PlayOpeningThenMatch();
             if (UwbHudData.IsPreMatchWait)
                 UwbHudData.Phase = UwbHudPhase.Fighting;
             // 顶栏（含 TopBand）由 GameHud 统一收起再移入；本面板只收提示/教学
