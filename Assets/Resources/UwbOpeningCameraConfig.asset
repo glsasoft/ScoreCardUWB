@@ -15,3 +15,4 @@ MonoBehaviour:
   camRed: {fileID: 7400000, guid: 6b481995a4d47e1438b6ba1b628c0cd0, type: 2}
   camBlue: {fileID: 7400000, guid: 49df733254713e64aac3125902c5354d, type: 2}
   camMid: {fileID: 7400000, guid: a0a5bcb4914ed3a469d073c98620885d, type: 2}
+  countdownPrefab: {fileID: 146161761600758496, guid: 7d559002bed5293468a0d918309e7fbf, type: 3}

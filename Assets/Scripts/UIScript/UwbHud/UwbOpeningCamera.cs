@@ -37,6 +37,7 @@ namespace LetsPiu.UI
         static Quaternion s_BlendToRot;
         static float s_BlendDuration;
         static AnimationClip[] s_Clips;
+        static GameObject s_CountdownPrefab;
         static bool s_Playing;
 
         static Transform s_Vcam;
@@ -67,6 +68,7 @@ namespace LetsPiu.UI
             EnsureKeeper();
             s_Playing = true;
             s_ClipIndex = 0;
+            UwbOpeningCountdown.Begin(TotalDuration(), s_CountdownPrefab);
             BeginBlend(
                 s_Vcam.localPosition,
                 s_Vcam.localRotation,
@@ -102,6 +104,7 @@ namespace LetsPiu.UI
         {
             if (!s_Playing && s_KeeperGo == null)
                 return;
+            UwbOpeningCountdown.Stop();
             s_Playing = false;
             s_Phase = Phase.Idle;
             RestoreAnimator();
@@ -127,6 +130,7 @@ namespace LetsPiu.UI
             }
 
             float dt = Time.deltaTime;
+            UwbOpeningCountdown.Tick(dt);
             switch (s_Phase)
             {
                 case Phase.EnterBlend:
@@ -211,6 +215,10 @@ namespace LetsPiu.UI
 
         static void Finish(bool snap)
         {
+            if (snap)
+                UwbOpeningCountdown.Stop();
+            else
+                UwbOpeningCountdown.Finish();
             s_Playing = false;
             s_Phase = Phase.Idle;
             if (Resolve())
@@ -240,6 +248,7 @@ namespace LetsPiu.UI
 
         static void SnapMatch()
         {
+            UwbOpeningCountdown.Stop();
             if (Resolve())
                 ApplyMatchPose();
             RestoreAnimator();
@@ -314,7 +323,16 @@ namespace LetsPiu.UI
 
             // 顺序：红近景 → 蓝近景 → 中间鸟瞰
             s_Clips = new[] { cfg.camRed, cfg.camBlue, cfg.camMid };
+            s_CountdownPrefab = cfg.countdownPrefab;
             return true;
+        }
+
+        static float TotalDuration()
+        {
+            float total = EnterBlendDuration + ExitBlendDuration + CutBlendDuration * (s_Clips.Length - 1);
+            for (int i = 0; i < s_Clips.Length; i++)
+                total += s_Clips[i].length;
+            return total;
         }
 
         static void DisableAnimator()

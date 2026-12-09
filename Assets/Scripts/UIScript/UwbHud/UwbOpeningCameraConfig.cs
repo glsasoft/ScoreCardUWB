@@ -8,5 +8,6 @@ namespace LetsPiu.UI
         public AnimationClip camRed;
         public AnimationClip camBlue;
         public AnimationClip camMid;
+        public GameObject countdownPrefab;
     }
 }

@@ -70,6 +70,12 @@ namespace LetsPiu.UI.ScoreCardRuntime
 
         public static void PlayOpeningCountdown() => Play(Id.Au01Countdown);
 
+        public static void StopCountdown()
+        {
+            if (s_Instance != null)
+                s_Instance.StopExclusive();
+        }
+
         public static void PlayMatchStartLand() => Play(Id.Au02MatchStart);
 
         public static void PlayHighlight() => Play(Id.Au05Highlight);
