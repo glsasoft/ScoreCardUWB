@@ -94,9 +94,33 @@ namespace LetsPiu.UI.ScoreCardRuntime
         static void OnCombatCue(ScoreCardCombatCue cue)
         {
             var fx = VenueCombatFxPlayer.Current;
-            if (fx == null)
-                return;
-            fx.HandleCue(cue.type.ToString(), cue.actorId, cue.targetId, cue.teamType);
+            if (fx != null)
+                fx.HandleCue(cue.type.ToString(), cue.actorId, cue.targetId, cue.teamType);
+            PlayCombatSfx(cue.type);
+        }
+
+        static void PlayCombatSfx(ScoreCardCombatCueType type)
+        {
+            switch (type)
+            {
+                case ScoreCardCombatCueType.ShootHit:
+                case ScoreCardCombatCueType.ShootKill:
+                    UwbSfxPlayer.PlayShootAndHit();
+                    break;
+                case ScoreCardCombatCueType.TowerKill:
+                    UwbSfxPlayer.Play(UwbSfxPlayer.Id.Au04Hit);
+                    break;
+                case ScoreCardCombatCueType.Revive:
+                    UwbSfxPlayer.PlayRevive();
+                    break;
+                case ScoreCardCombatCueType.BuffRed:
+                case ScoreCardCombatCueType.BuffBlue:
+                    UwbSfxPlayer.PlayBuff();
+                    break;
+                case ScoreCardCombatCueType.MultiKill:
+                    UwbSfxPlayer.PlayHighlight();
+                    break;
+            }
         }
 
         void OnCommand(ScoreCardCommand cmd)

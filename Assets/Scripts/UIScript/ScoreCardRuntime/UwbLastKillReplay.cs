@@ -271,6 +271,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
                     fired1 = true;
                     shooter.FireToward(victimChest);
                     fx?.PlayReplayMuzzle(fxShooter, shooterTeam, shooterRot);
+                    UwbSfxPlayer.Play(UwbSfxPlayer.Id.Au03Shoot);
                 }
 
                 if (shot == 1 && !fired2)
@@ -279,6 +280,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
                     shooter.FireToward(victimChest);
                     fx?.PlayReplayMuzzle(fxShooter, shooterTeam, shooterRot);
                     s_Tracer = CreateTracer(tracerColor);
+                    UwbSfxPlayer.Play(UwbSfxPlayer.Id.Au03Shoot);
                 }
 
                 if (shot == 2 && !killed)
@@ -286,6 +288,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
                     killed = true;
                     DestroyTracer();
                     fx?.PlayReplayKilled(fxVictim);
+                    UwbSfxPlayer.Play(UwbSfxPlayer.Id.Au04Hit);
                 }
 
                 shooter.Show(s, shooterRot, 100, 100);
@@ -304,6 +307,8 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 ApplyPose(vcam, pose, s.y);
                 yield return null;
             }
+
+            UwbSfxPlayer.PlayReplayEnd();
         }
 
         static Pose EvalShot(int shot, float local, Vector3 s, Vector3 v, Vector3 dir, Vector3 right, Vector3 muzzle, Vector3 victimChest)

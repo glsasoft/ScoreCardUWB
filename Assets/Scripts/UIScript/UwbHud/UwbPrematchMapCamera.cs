@@ -115,6 +115,7 @@ namespace LetsPiu.UI
             // Opening 结束后没有回调，用 Keeper 轮询 IsPlaying
             EnsureOpeningWatch();
             UwbOpeningCamera.PlayFromCurrent();
+            LetsPiu.UI.ScoreCardRuntime.UwbSfxPlayer.PlayOpeningCountdown();
         }
 
         public static void TickKeep()
@@ -205,6 +206,7 @@ namespace LetsPiu.UI
         internal static void OnOpeningFinished()
         {
             RestoreGlobalVolume();
+            LetsPiu.UI.ScoreCardRuntime.UwbSfxPlayer.PlayMatchStartLand();
             if (s_OpeningWatchGo != null)
             {
                 s_OpeningWatchGo.SetActive(false);
