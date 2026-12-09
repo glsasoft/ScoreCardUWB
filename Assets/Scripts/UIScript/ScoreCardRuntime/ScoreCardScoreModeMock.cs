@@ -78,6 +78,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
 
             Current = this;
             ScoreCardBattleMockToggle.KillCaptainAction = KillCaptain;
+            ScoreCardBattleMockToggle.EndMatchAction = EndMatchWithLastKill;
         }
 
         void OnDestroy()
@@ -87,6 +88,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
             {
                 Current = null;
                 ScoreCardBattleMockToggle.KillCaptainAction = null;
+                ScoreCardBattleMockToggle.EndMatchAction = null;
             }
         }
 
@@ -672,6 +674,85 @@ namespace LetsPiu.UI.ScoreCardRuntime
             var ct = _loopCts != null ? _loopCts.Token : CancellationToken.None;
             KillThenReviveAsync(killer, victim, !red, ct).Forget();
             Debug.Log($"[{LogTag}] 手动触发{(red ? "红" : "蓝")}队长死亡 victim={victim} killer={killer}");
+        }
+
+        /// <summary>
+        /// 设置面板调用：打一次击杀并立刻结束比赛，用来看「最后击杀回顾」。
+        /// 编号填 0 自动挑：场上距离最合适的一对敌对玩家；只填一边则另一边取离它最近的敌人。
+        /// 回顾和回待开始页走完后，Mock 自动重开一局。
+        /// </summary>
+        public void EndMatchWithLastKill(int shooterId, int victimId)
+        {
+            if (!_running)
+            {
+                Debug.LogWarning($"[{LogTag}] Mock 未运行，无法结束比赛");
+                return;
+            }
+
+            CollectLiveTeams();
+            if (!TryResolveEndPair(ref shooterId, ref victimId))
+            {
+                Debug.LogWarning($"[{LogTag}] 没找到可用的敌对玩家对 shooter={shooterId} victim={victimId}");
+                return;
+            }
+
+            StopMock();
+            EndMatchAsync(shooterId, victimId).Forget();
+        }
+
+        bool TryResolveEndPair(ref int shooterId, ref int victimId)
+        {
+            const float PreferredGap = 6f;
+            VenuePlayerView bestA = null, bestB = null;
+            float bestScore = float.MaxValue;
+            for (int i = 0; i < _views.Count; i++)
+            {
+                VenuePlayerView a = _views[i];
+                if (a == null || (shooterId > 0 && a.Id != shooterId))
+                    continue;
+                for (int j = 0; j < _views.Count; j++)
+                {
+                    VenuePlayerView b = _views[j];
+                    if (b == null || b.Team == a.Team || (victimId > 0 && b.Id != victimId))
+                        continue;
+                    float score = Mathf.Abs(Vector3.Distance(a.transform.position, b.transform.position) - PreferredGap);
+                    if (score < bestScore)
+                    {
+                        bestScore = score;
+                        bestA = a;
+                        bestB = b;
+                    }
+                }
+            }
+
+            if (bestA == null)
+                return false;
+            shooterId = bestA.Id;
+            victimId = bestB.Id;
+            return true;
+        }
+
+        async UniTaskVoid EndMatchAsync(int shooterId, int victimId)
+        {
+            var ct = this.GetCancellationTokenOnDestroy();
+            try
+            {
+                SetBlood(victimId, 0);
+                int kills = IncStat(_kills, shooterId);
+                int deaths = IncStat(_deaths, victimId);
+                Fire(ScoreCardMockMqtt.BuildEvent(
+                    ScoreCardSubCode.Shoot,
+                    BuildShoot(ScoreCardShootEventType.Kill, shooterId, victimId, 0, kills, deaths)));
+                Debug.Log($"[{LogTag}] 结束比赛并回顾最后击杀 shooter={shooterId} victim={victimId}");
+                await UniTask.Delay(TimeSpan.FromSeconds(0.3f), cancellationToken: ct);
+                Fire(ScoreCardMockMqtt.BuildEvent(ScoreCardSubCode.EndPlay, BuildBaseData(aliveAll: false, playStatus: 2)));
+                // 横幅 3.5s + 回顾 6.5s + 黑场往返约 1s，之后重开一局
+                await UniTask.Delay(TimeSpan.FromSeconds(13f), cancellationToken: ct);
+                StartMock();
+            }
+            catch (OperationCanceledException)
+            {
+            }
         }
 
         void AppendPlayers(StringBuilder sb, List<int> ids, string teamType, bool aliveAll)

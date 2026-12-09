@@ -76,6 +76,15 @@ namespace LetsPiu.UI
             ApplyFov();
         }
 
+        /// <summary>给最后击杀回顾等代码运镜取虚拟相机；用完由 StopAndSnapMatch 复位。</summary>
+        internal static bool TryGetCamera(out Transform vcam, out Camera cam)
+        {
+            bool ok = Resolve();
+            vcam = s_Vcam;
+            cam = s_Cam;
+            return ok;
+        }
+
         public static void StopAndSnapMatch()
         {
             if (!s_Playing && s_KeeperGo == null)

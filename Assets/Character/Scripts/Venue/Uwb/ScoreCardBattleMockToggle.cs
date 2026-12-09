@@ -24,6 +24,9 @@ namespace LetsPiu.Character.Uwb
         /// <summary>超级队长测试：参数 true=红队长死亡，false=蓝队长死亡。UI 侧 Mock 注册。</summary>
         public static Action<bool> KillCaptainAction;
 
+        /// <summary>结束比赛并回顾最后击杀：参数为射击者编号、被击杀者编号，0 表示自动挑选。</summary>
+        public static Action<int, int> EndMatchAction;
+
         static bool? s_Pending;
 
         /// <summary>与定位 Mock 绑定：开定位 Mock 则开当前模式的比分牌 Mock，反之亦然。</summary>

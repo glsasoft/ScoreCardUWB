@@ -256,6 +256,31 @@ namespace LetsPiu.Character
             shooter.FireToward(aimPoint);
         }
 
+        /// <summary>最后击杀回顾用：演员不在 VenuePlayerSync 里，直接按 Transform 播枪口特效。</summary>
+        public void PlayReplayMuzzle(Transform shooter, int venueTeam, Quaternion face)
+        {
+            SpawnFx(
+                venueTeam == 1
+                    ? "Attack/Man/VFX_UWB_2.5DView_Man_Attack_Red"
+                    : "Attack/Man/VFX_UWB_2.5DView_Man_Attack_Blue",
+                shooter.position, shooter, face);
+        }
+
+        /// <summary>最后击杀回顾用：被击杀者的受击与死亡特效。</summary>
+        public void PlayReplayKilled(Transform victim)
+        {
+            SpawnFx("Attack/Man/VFX_UWB_2.5DView_Attack_Behit01", victim.position, victim, null);
+            SpawnFx("Attack/Man/VFX_UWB_2.5DView_Attack_Dead", victim.position, victim, null);
+            foreach (Transform c in victim.GetComponentsInChildren<Transform>(true))
+            {
+                if (c.name == "VFX_UWB_2.5DView_Attack_Dead")
+                {
+                    c.gameObject.SetActive(true);
+                    break;
+                }
+            }
+        }
+
         void PlayAtPlayer(int playerId, string relativePath)
         {
             if (playerId <= 0 || !TryFindView(playerId, out VenuePlayerView view))

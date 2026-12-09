@@ -457,6 +457,13 @@ namespace LetsPiu.Character.Uwb
                         if (GUILayout.Button("蓝队长死亡", _btn, GUILayout.Height(44)))
                             TriggerCaptainDeath(false);
                         GUILayout.EndHorizontal();
+
+                        GUILayout.Space(8);
+                        GUILayout.Label("最后击杀回顾：编号填 0 自动挑一对敌对玩家；点后立即击杀并结束比赛，回顾播完自动重开一局", _label);
+                        _replayShooter = LabeledField("射击者编号（0=自动）", _replayShooter);
+                        _replayVictim = LabeledField("被击杀者编号（0=自动）", _replayVictim);
+                        if (GUILayout.Button("结束比赛并回顾最后击杀", _btn, GUILayout.Height(44)))
+                            TriggerEndMatch();
                         break;
                 }
 
@@ -1170,6 +1177,23 @@ namespace LetsPiu.Character.Uwb
             _yawDegrees = d.yawDegrees.ToString("0.###");
             _delayTotal = d.presentationDelaySec.ToString("0.##", CultureInfo.InvariantCulture);
             _delayLookahead = d.correctionLookaheadSec.ToString("0.##", CultureInfo.InvariantCulture);
+        }
+
+        string _replayShooter = "0";
+        string _replayVictim = "0";
+
+        void TriggerEndMatch()
+        {
+            if (ScoreCardBattleMockToggle.EndMatchAction == null)
+            {
+                _status = "比分牌 Mock 未就绪，无法结束比赛";
+                return;
+            }
+
+            int.TryParse(_replayShooter, out int shooter);
+            int.TryParse(_replayVictim, out int victim);
+            ScoreCardBattleMockToggle.EndMatchAction(Mathf.Max(0, shooter), Mathf.Max(0, victim));
+            _status = "已请求结束比赛并回顾最后击杀；点 × 关闭设置页观看效果";
         }
 
         void TriggerCaptainDeath(bool red)

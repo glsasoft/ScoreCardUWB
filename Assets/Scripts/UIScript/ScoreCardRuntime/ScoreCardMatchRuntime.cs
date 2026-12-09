@@ -134,6 +134,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 StopCoroutine(m_ReturnRoutine);
                 m_ReturnRoutine = null;
                 UwbHighlightHost.Current?.CancelFade();
+                UwbLastKillReplay.Cleanup();
             }
 
             if (string.Equals(sub, ScoreCardSubCode.S4, StringComparison.OrdinalIgnoreCase)
@@ -143,7 +144,10 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 // 新一局开始：上一局的持续 BUFF 特效不带过来
                 bool isRefresh = string.Equals(sub, ScoreCardSubCode.RefreshData, StringComparison.OrdinalIgnoreCase);
                 if (!isRefresh)
+                {
                     VenueCombatFxPlayer.Current?.ClearAllBuffs();
+                    UwbLastKillRecorder.Clear();
+                }
                 ApplyFullMatch(cmd, isRefresh);
                 // 竞速靶场的开始横幅跟每位玩家的 TURN_BEGIN 走
                 if (!isRefresh && !IsSpeedShooting)
@@ -171,7 +175,11 @@ namespace LetsPiu.UI.ScoreCardRuntime
             {
                 UwbHighlightHost.EnsureOnHud()?.ShowMatchEnd();
                 if (m_ReturnRoutine != null)
+                {
                     StopCoroutine(m_ReturnRoutine);
+                    UwbLastKillReplay.Cleanup();
+                }
+
                 m_ReturnRoutine = StartCoroutine(ReturnToPreMatchRoutine());
                 return;
             }
@@ -237,9 +245,11 @@ namespace LetsPiu.UI.ScoreCardRuntime
         System.Collections.IEnumerator ReturnToPreMatchRoutine()
         {
             yield return new WaitForSecondsRealtime(ReturnToPreMatchDelaySeconds);
+            yield return UwbLastKillReplay.Play();
             var host = UwbHighlightHost.EnsureOnHud();
             if (host != null)
                 yield return host.FadeToBlack();
+            UwbLastKillReplay.Cleanup();
             UwbHighlightHost.Current?.Clear();
             VenueCombatFxPlayer.Current?.ClearAllBuffs();
             UwbPreMatchWaitPanel.OpenIfNeeded();
@@ -296,6 +306,10 @@ namespace LetsPiu.UI.ScoreCardRuntime
             int victimId = shoot.victim != null ? shoot.victim.ResolvePlayerId() : 0;
             bool kill = string.Equals(shoot.type, ScoreCardShootEventType.Kill, StringComparison.OrdinalIgnoreCase)
                         || (shoot.victim != null && shoot.victim.blood.HasValue && shoot.victim.blood.Value <= 0);
+            if (kill)
+                UwbLastKillRecorder.RecordKill(shooterId, victimId);
+            else
+                UwbLastKillRecorder.RecordHit(shooterId, victimId);
             Emit(kill ? ScoreCardCombatCueType.ShootKill : ScoreCardCombatCueType.ShootHit, shooterId, victimId, TeamOf(match, shooterId));
             if (kill)
                 PushKillFeed(cmd, () =>
