@@ -17,6 +17,10 @@ namespace LetsPiu.Character.Uwb
         public const string PrefHibernate = "ScoreCardUWB_NightPower_Hibernate";
         public const string PrefWake = "ScoreCardUWB_NightPower_Wake";
         public const string PrefBootstrapped = "ScoreCardUWB_NightPower_Bootstrapped";
+        public const string PrefScriptVersion = "ScoreCardUWB_NightPower_ScriptVersion";
+
+        // 系统任务脚本版本；升高后，已启用的机器下次启动会按已保存的时间自动重写一次系统任务
+        const int ScriptVersion = 2;
 
         public const string DefaultHibernate = "23:00";
         public const string DefaultWake = "09:00";
@@ -24,6 +28,7 @@ namespace LetsPiu.Character.Uwb
         public const string TaskHibernate = "ScoreCardUWB-NightHibernate";
         public const string TaskWake = "ScoreCardUWB-MorningWake";
         public const string TaskGuard = "ScoreCardUWB-NightGuard";
+        public const string TaskStart = "ScoreCardUWB-MorningStart";
 
         public struct Status
         {
@@ -66,12 +71,13 @@ namespace LetsPiu.Character.Uwb
         {
             if (PlayerPrefs.GetInt(PrefBootstrapped, 0) == 1)
             {
-                done?.Invoke(false, null);
+                ReinstallIfScriptOutdatedAsync(done);
                 return;
             }
 
             // 先落盘标记与默认时间，避免上次卡在 PowerShell 被杀后反复阻塞启动
             PlayerPrefs.SetInt(PrefBootstrapped, 1);
+            PlayerPrefs.SetInt(PrefScriptVersion, ScriptVersion);
             PlayerPrefs.SetInt(PrefEnabled, 1);
             PlayerPrefs.SetString(PrefHibernate, DefaultHibernate);
             PlayerPrefs.SetString(PrefWake, DefaultWake);
@@ -116,6 +122,62 @@ namespace LetsPiu.Character.Uwb
 #else
             done?.Invoke(true, "已保存默认夜间电源配置（非 Windows 正式包，未写系统任务）");
 #endif
+        }
+
+        // 已启用但系统任务还是旧版脚本：按已保存的时间后台重写一次
+        static void ReinstallIfScriptOutdatedAsync(Action<bool, string> done)
+        {
+            Status s = Load();
+            if (!s.enabled || PlayerPrefs.GetInt(PrefScriptVersion, 1) >= ScriptVersion ||
+                !TryParseHHmm(s.hibernateHHmm, out int hibH, out int hibM, out _) ||
+                !TryParseHHmm(s.wakeHHmm, out int wakeH, out int wakeM, out _))
+            {
+                done?.Invoke(false, null);
+                return;
+            }
+
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            // 先在主线程落盘版本标记，失败时在设置面板点一次「保存并应用」即可
+            PlayerPrefs.SetInt(PrefScriptVersion, ScriptVersion);
+            PlayerPrefs.Save();
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                bool ok = false;
+                string message;
+                try
+                {
+                    ok = RunPowerShell(BuildInstallScript(hibH, hibM, wakeH, wakeM), out string installOut, out string installErr)
+                         && installOut.IndexOf("NIGHT_POWER_OK", StringComparison.OrdinalIgnoreCase) >= 0;
+                    message = ok ? "夜间电源系统任务已升级到新版" : "升级夜间电源系统任务失败：" + FirstLine(installErr, installOut);
+                    if (ok)
+                        Debug.Log("[WindowsNightPowerSchedule] " + message);
+                    else
+                        Debug.LogWarning("[WindowsNightPowerSchedule] " + message);
+                }
+                catch (Exception ex)
+                {
+                    message = ex.Message;
+                    Debug.LogWarning("[WindowsNightPowerSchedule] 升级异常：" + ex);
+                }
+
+                done?.Invoke(ok, message);
+            });
+#else
+            done?.Invoke(false, null);
+#endif
+        }
+
+        static string GetExePath()
+        {
+            try
+            {
+                using (Process p = Process.GetCurrentProcess())
+                    return p.MainModule != null ? p.MainModule.FileName : "";
+            }
+            catch
+            {
+                return "";
+            }
         }
 
         public static bool TryParseHHmm(string text, out int hour, out int minute, out string error)
@@ -184,6 +246,7 @@ namespace LetsPiu.Character.Uwb
             PlayerPrefs.SetInt(PrefEnabled, enabled ? 1 : 0);
             PlayerPrefs.SetString(PrefHibernate, hib);
             PlayerPrefs.SetString(PrefWake, wake);
+            PlayerPrefs.SetInt(PrefScriptVersion, ScriptVersion);
             PlayerPrefs.Save();
 
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
@@ -244,10 +307,18 @@ namespace LetsPiu.Character.Uwb
             string hibTime = FormatHHmm(hibH, hibM);
             string wakeTime = FormatHHmm(wakeH, wakeM);
             const string guardPath = @"C:\ProgramData\ScoreCard\night-power-guard.ps1";
+            const string startPath = @"C:\ProgramData\ScoreCard\morning-start-uwb.ps1";
+            string exePath = GetExePath().Replace("'", "''");
             // 外层 C# 插值；内层 PowerShell 单引号 here-string，数字已烘焙进守护脚本
             return $@"
 $ErrorActionPreference = 'Stop'
 powercfg /hibernate on | Out-Null
+
+# 定时唤醒属于无人值守唤醒，Windows 约 2 分钟无操作就会再次睡眠；取消该超时，让休眠时段外保持开机
+powercfg -attributes SUB_SLEEP 7bc4a2f9-d8fc-4469-b07b-33eb785aaca0 -ATTRIB_HIDE | Out-Null
+powercfg /setacvalueindex SCHEME_CURRENT SUB_SLEEP 7bc4a2f9-d8fc-4469-b07b-33eb785aaca0 0 | Out-Null
+powercfg /setdcvalueindex SCHEME_CURRENT SUB_SLEEP 7bc4a2f9-d8fc-4469-b07b-33eb785aaca0 0 | Out-Null
+powercfg /setactive SCHEME_CURRENT | Out-Null
 
 $dir = 'C:\ProgramData\ScoreCard'
 if (-not (Test-Path -LiteralPath $dir)) {{ New-Item -Path $dir -ItemType Directory -Force | Out-Null }}
@@ -272,6 +343,26 @@ Start-Sleep -Seconds 120
 & ""$env:SystemRoot\System32\shutdown.exe"" /h
 '@ | Set-Content -LiteralPath $guardPath -Encoding UTF8
 
+$startPath = '{startPath}'
+@'
+$ErrorActionPreference = 'SilentlyContinue'
+$exe = '{exePath}'
+$log = 'C:\ProgramData\ScoreCard\morning-start-uwb.log'
+if (-not $exe -or -not (Test-Path -LiteralPath $exe)) {{
+  Add-Content -LiteralPath $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' exe not found')
+  exit 0
+}}
+Start-Sleep -Seconds 20
+$name = [System.IO.Path]::GetFileNameWithoutExtension($exe)
+$running = Get-Process -Name $name -ErrorAction SilentlyContinue
+if (-not $running) {{
+  Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe)
+  Add-Content -LiteralPath $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' started ' + $exe)
+}} else {{
+  Add-Content -LiteralPath $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' already running')
+}}
+'@ | Set-Content -LiteralPath $startPath -Encoding UTF8
+
 function Remove-ScoreTask([string]$name) {{
   Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
 }}
@@ -279,6 +370,7 @@ function Remove-ScoreTask([string]$name) {{
 Remove-ScoreTask '{TaskHibernate}'
 Remove-ScoreTask '{TaskWake}'
 Remove-ScoreTask '{TaskGuard}'
+Remove-ScoreTask '{TaskStart}'
 
 $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
 $settingsWake = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -WakeToRun
@@ -291,6 +383,13 @@ Register-ScheduledTask -TaskName '{TaskHibernate}' -Action $hibAction -Trigger $
 $wakeAction = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c exit 0'
 $wakeTrigger = New-ScheduledTaskTrigger -Daily -At ([datetime]::ParseExact('{wakeTime}','HH:mm',[System.Globalization.CultureInfo]::InvariantCulture))
 Register-ScheduledTask -TaskName '{TaskWake}' -Action $wakeAction -Trigger $wakeTrigger -Principal $principal -Settings $settingsWake -Force | Out-Null
+
+# 唤醒后确保 UWB 在运行：必须在已登录用户的桌面会话里启动（SYSTEM 起不了有界面的程序）
+$startUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+$startPrincipal = New-ScheduledTaskPrincipal -UserId $startUser -LogonType Interactive -RunLevel Highest
+$startAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""' + $startPath + '""')
+$startTrigger = New-ScheduledTaskTrigger -Daily -At ([datetime]::ParseExact('{wakeTime}','HH:mm',[System.Globalization.CultureInfo]::InvariantCulture))
+Register-ScheduledTask -TaskName '{TaskStart}' -Action $startAction -Trigger $startTrigger -Principal $startPrincipal -Settings $settingsNoWake -Force | Out-Null
 
 $guardArg = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""' + $guardPath + '""'
 $guardAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $guardArg
@@ -311,7 +410,9 @@ $ErrorActionPreference = 'SilentlyContinue'
 Unregister-ScheduledTask -TaskName '{TaskHibernate}' -Confirm:$false -ErrorAction SilentlyContinue
 Unregister-ScheduledTask -TaskName '{TaskWake}' -Confirm:$false -ErrorAction SilentlyContinue
 Unregister-ScheduledTask -TaskName '{TaskGuard}' -Confirm:$false -ErrorAction SilentlyContinue
+Unregister-ScheduledTask -TaskName '{TaskStart}' -Confirm:$false -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath 'C:\ProgramData\ScoreCard\night-power-guard.ps1' -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath 'C:\ProgramData\ScoreCard\morning-start-uwb.ps1' -Force -ErrorAction SilentlyContinue
 Write-Output 'NIGHT_POWER_REMOVED'
 ";
         }
