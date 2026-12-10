@@ -945,7 +945,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
                    "},\"assistList\":[]}";
         }
 
-        static string BuildTowerKill(int shortCode, int lightTeamType, int victimId)
+        string BuildTowerKill(int shortCode, int lightTeamType, int victimId)
         {
             return "{\"hitterType\":\"TARGET_LIGHT\",\"hitterNo\":" + shortCode +
                    ",\"light\":{\"id\":" + shortCode + ",\"shortCode\":" + shortCode +
