@@ -194,8 +194,11 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 return;
             }
 
+            // S5～S8 对 UWB 都是比赛结束：仍在战斗中且还没开始收尾时才触发，已在收尾或已回待开始页就忽略
+            bool isLateStage = sub.Length >= 2 && (sub[0] == 'S' || sub[0] == 's') && sub[1] >= '5' && sub[1] <= '8';
             if (string.Equals(sub, ScoreCardSubCode.EndPlay, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(sub, ScoreCardSubCode.S5_1, StringComparison.OrdinalIgnoreCase))
+                || string.Equals(sub, ScoreCardSubCode.S5_1, StringComparison.OrdinalIgnoreCase)
+                || (isLateStage && m_ReturnRoutine == null && !UwbHudData.IsPreMatchWait))
             {
                 UwbHighlightHost.EnsureOnHud()?.ShowMatchEnd();
                 if (m_ReturnRoutine != null)

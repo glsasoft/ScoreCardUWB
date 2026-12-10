@@ -25,8 +25,9 @@ namespace LetsPiu.UI.UIScript.GamesHallScripts.Common.Logic
         {
             base.OnOpen(args);
 
-            // 进入大厅即显示「游戏中」HUD；赛前等待面板在收到 S1～S2 后再开
+            // 进入大厅先显示默认（荣耀积分）等待开赛界面，收到 S3/S4 才转场进战斗；S1～S2 会重复打开，已开则不重复
             UIModule.S.OpenPanel(UIID.UwbGameHudPanel);
+            UwbPreMatchWaitPanel.OpenIfNeeded();
 
 #if UNITY_ANDROID && !UNITY_EDITOR
             _ = LoraSerialBridge.Instance;
