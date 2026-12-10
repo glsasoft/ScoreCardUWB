@@ -49,6 +49,8 @@ namespace LetsPiu.Character
         float _shootUntil;
         bool _dead;
         VenueLifeLook _life;
+        Transform _muzzle;
+        bool _muzzleResolved;
         bool _dieShown;
         float _dieLockUntil;
         bool _moving;
@@ -73,6 +75,54 @@ namespace LetsPiu.Character
         public int MaxHp => _maxHp;
 
         public void FlashHit() => _life?.Flash();
+
+        public void SetLocationLost(bool lost) => _life?.SetLocationLost(lost);
+
+        /// <summary>
+        /// 美术配表枪口挂点 <c>Point003</c>（路径 <c>Root/gun_small/Point003</c>）。
+        /// 找不到时回退 <c>gun_point</c>，再没有则返回 null。
+        /// </summary>
+        public Transform MuzzleTransform
+        {
+            get
+            {
+                if (!_muzzleResolved)
+                {
+                    _muzzleResolved = true;
+                    _muzzle = FindNamedChild(transform, "Point003")
+                              ?? FindNamedChild(transform, "gun_point");
+                }
+
+                return _muzzle;
+            }
+        }
+
+        public Vector3 MuzzleWorldPosition
+        {
+            get
+            {
+                Transform m = MuzzleTransform;
+                if (m != null)
+                    return m.position;
+                return transform.position + Vector3.up * 1.2f + transform.forward * 0.4f;
+            }
+        }
+
+        static Transform FindNamedChild(Transform root, string childName)
+        {
+            if (root == null || string.IsNullOrEmpty(childName))
+                return null;
+            Transform direct = root.Find(childName);
+            if (direct != null)
+                return direct;
+            foreach (Transform c in root.GetComponentsInChildren<Transform>(true))
+            {
+                if (c.name == childName)
+                    return c;
+            }
+
+            return null;
+        }
 
         /// <summary>头顶标牌挂点的世界坐标（脚底上方 statusHeight）。</summary>
         public Vector3 HeadWorldPosition => _status != null ? _status.position : transform.position;
@@ -216,7 +266,7 @@ namespace LetsPiu.Character
             PlayShootAnimation();
             if (_tracer == null)
                 return;
-            Vector3 origin = transform.TransformPoint(new Vector3(0f, 1.35f, 0.25f));
+            Vector3 origin = MuzzleWorldPosition;
             Vector3 dir = worldTarget - origin;
             dir.y = 0f;
             if (dir.sqrMagnitude < 0.0001f)

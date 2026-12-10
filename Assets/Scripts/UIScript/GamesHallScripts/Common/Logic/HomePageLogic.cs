@@ -52,6 +52,8 @@ namespace LetsPiu.UI.UIScript.GamesHallScripts.Common.Logic
                 var match = cmd.ToMatchData();
                 if (match != null)
                     ScoreCardMatchDataHub.Publish(match);
+                // S1/S2 若已带玩家列表，立刻按名册清掉未绑定标签；否则放开显示全部标签
+                ScoreCardMatchRuntime.SyncVenueRosterFromHub();
                 UwbPreMatchWaitPanel.OpenIfNeeded();
                 return;
             }

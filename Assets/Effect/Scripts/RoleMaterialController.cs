@@ -55,6 +55,8 @@ namespace LetsPiu.Graphics
         static readonly int PerCharEffectDesaturate = Shader.PropertyToID("_PerCharEffectDesaturatePercentage");
         static readonly int PerCharEffectRimColor = Shader.PropertyToID("_PerCharEffectRimColor");
         static readonly int PerCharEffectRimSharpness = Shader.PropertyToID("_PerCharEffectRimSharpnessPower");
+        static readonly int EnableDitherFadeout = Shader.PropertyToID("_EnableDitherFadeout");
+        static readonly int DitherFadeoutAmount = Shader.PropertyToID("_DitherFadeoutAmount");
         static readonly Color PrematchRimOff = new Color(0f, 0f, 0f, 1f);
 
         [Header("角色根节点（留空则用自己）")]
@@ -404,6 +406,29 @@ namespace LetsPiu.Graphics
                 mat.SetFloat(HitFlashIntensity, hitFlashIntensity);
                 mat.SetFloat(HitFlashPower, hitFlashPower);
                 mat.SetColor(HitFlashColor, hitFlashColor);
+            }
+        }
+
+        /// <summary>定位暂失：开网点淡出。amount 0=实心，1=几乎看不见。</summary>
+        public void SetLocationLostLook(bool enabled, float amount = 0.55f)
+        {
+            if (!MaterialPreviewState.Active)
+                return;
+
+            if (allMaterials.Count == 0)
+                RefreshMaterialList();
+
+            float fade = enabled ? Mathf.Clamp01(amount) : 0f;
+            float on = enabled ? 1f : 0f;
+            for (int i = 0; i < allMaterials.Count; i++)
+            {
+                Material mat = allMaterials[i];
+                if (mat == null || IsMaterialAsset(mat))
+                    continue;
+                if (mat.HasProperty(EnableDitherFadeout))
+                    mat.SetFloat(EnableDitherFadeout, on);
+                if (mat.HasProperty(DitherFadeoutAmount))
+                    mat.SetFloat(DitherFadeoutAmount, fade);
             }
         }
 

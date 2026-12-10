@@ -14,7 +14,7 @@ namespace LetsPiu.Character.Uwb
     {
         public bool enableUwb = true;
         public string sourceMode = "LiveWs";
-        public string wsUrl = "ws://192.168.110.254:8080/api/v1/ws";
+        public string wsUrl = "ws://localhost:8080/api/v1/ws";
         public string mqttBrokerUrl = "mqtt://192.168.0.15:1883";
         public string mqttTopic = "ips/pos";
         public string mqttClientId = "";

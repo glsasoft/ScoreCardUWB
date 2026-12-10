@@ -92,8 +92,11 @@ namespace LetsPiu.Character
         [Tooltip("回放比最新数据包晚多少秒。直播跟手建议 0。")]
         public float interpolationDelay = 0f;
 
-        [Tooltip("多久没收到这个玩家就从场景里拿走。")]
+        [Tooltip("多久没收到这个玩家就从场景里拿走。名册模式下不用：超时只虚化不销毁。")]
         public float removeAfterSeconds = 2f;
+
+        [Tooltip("多久没新定位就虚化（网点淡出），恢复定位后取消。")]
+        public float locationLostAfterSeconds = 10f;
 
         [Tooltip("多少米每秒对应角色动画里的走步。跑步大约是这个值的两倍。")]
         public float gaitReferenceSpeed = 1.8f;
@@ -125,6 +128,9 @@ namespace LetsPiu.Character
 
         public int PlayerCount => _tracks.Count;
 
+        /// <summary>投屏已下发非空玩家列表后为 true；未下发前场上可显示全部 UWB 标签。</summary>
+        public bool HasMatchRoster => _hasMatchRoster;
+
         /// <summary>把当前场上所有玩家视图追加到 buffer（不清空，不分配）。</summary>
         public void CollectViews(List<VenuePlayerView> buffer)
         {
@@ -142,10 +148,26 @@ namespace LetsPiu.Character
                 track.view.SetColorOverride(color);
         }
 
+        /// <summary>取场上玩家当前世界位姿；人已销毁或从未出现则 false。</summary>
+        public bool TryGetWorldPose(int id, out Vector3 worldPos, out Quaternion worldRot, out int team)
+        {
+            worldPos = Vector3.zero;
+            worldRot = Quaternion.identity;
+            team = 0;
+            if (!_tracks.TryGetValue(id, out Track track) || track.view == null)
+                return false;
+            worldPos = track.hasTarget ? track.displayWorld : track.view.transform.position;
+            worldRot = track.view.transform.rotation;
+            team = track.view.Team;
+            return true;
+        }
+
         readonly Dictionary<int, Track> _tracks = new Dictionary<int, Track>();
         readonly HashSet<int> _seen = new HashSet<int>();
+        readonly HashSet<int> _rosterIds = new HashSet<int>();
         readonly List<int> _remove = new List<int>(8);
         readonly RaycastHit[] _hits = new RaycastHit[16];
+        bool _hasMatchRoster;
 
         Transform _root;
 
@@ -224,6 +246,9 @@ namespace LetsPiu.Character
                 // 名册占位玩家不依赖本帧 UWB 包，不能被空帧清掉
                 if (pair.Value.rosterHeld)
                     continue;
+                // 还没有玩家列表时，短暂没进本帧的标签也保留，超时只虚化
+                if (!_hasMatchRoster)
+                    continue;
                 _remove.Add(pair.Key);
             }
             for (int i = 0; i < _remove.Count; i++)
@@ -233,14 +258,29 @@ namespace LetsPiu.Character
         void LateUpdate()
         {
             double now = Time.timeAsDouble;
+            float lostAfter = Mathf.Max(0.5f, locationLostAfterSeconds);
             _remove.Clear();
             foreach (KeyValuePair<int, Track> pair in _tracks)
             {
                 Track track = pair.Value;
-                // 名册占位玩家没有 UWB 包，不能按超时清掉
-                if (!track.rosterHeld && now - track.lastPush > removeAfterSeconds)
+                bool stale = now - track.lastPush > lostAfter;
+                // 曾经有过定位、超时没新包 → 虚化；名册占位从未定位过的不虚化
+                if (track.view != null)
+                    track.view.SetLocationLost(track.hasUwbPose && stale);
+
+                // 有玩家列表后只留名册内；没有列表时超时不销毁，只虚化
+                if (_hasMatchRoster)
+                {
+                    if (!track.rosterHeld && !_rosterIds.Contains(pair.Key))
+                        _remove.Add(pair.Key);
+                }
+                else if (!track.hasUwbPose && !track.rosterHeld
+                         && now - track.lastPush > Mathf.Max(removeAfterSeconds, lostAfter))
+                {
                     _remove.Add(pair.Key);
-                else if (interpolationDelay <= 0f)
+                }
+
+                if (interpolationDelay <= 0f)
                     PresentLive(track, now);
                 else
                     Present(track);
@@ -251,6 +291,7 @@ namespace LetsPiu.Character
 
         /// <summary>
         /// 按比分牌名册保证场上有对应小人：无定位时停在己方出生点附近，有定位后改跟 UWB。
+        /// 一旦收到非空名册，清掉所有未绑定玩家的小人，之后只认名册内 id。
         /// venueTeam：0=蓝（右上），1=红（左下）。
         /// </summary>
         public void SyncRosterPlayers(IReadOnlyList<VenueRosterEntry> roster)
@@ -263,6 +304,7 @@ namespace LetsPiu.Character
             }
 
             _seen.Clear();
+            _rosterIds.Clear();
             int redSlot = 0;
             int blueSlot = 0;
             if (roster != null)
@@ -273,24 +315,39 @@ namespace LetsPiu.Character
                     if (entry.id <= 0)
                         continue;
                     _seen.Add(entry.id);
+                    _rosterIds.Add(entry.id);
                     int slot = entry.venueTeam == 0 ? blueSlot++ : redSlot++;
                     EnsureRosterPlayer(entry, slot);
                 }
             }
 
+            if (_rosterIds.Count > 0)
+                _hasMatchRoster = true;
+
             _remove.Clear();
             foreach (KeyValuePair<int, Track> pair in _tracks)
             {
-                Track track = pair.Value;
                 if (_seen.Contains(pair.Key))
                     continue;
-                if (track.rosterHeld && !track.hasUwbPose)
+                // 已有玩家列表：名册外的一律清掉（含仍有 UWB 轨迹的未绑定标签）
+                if (_hasMatchRoster)
+                    _remove.Add(pair.Key);
+                else if (pair.Value.rosterHeld && !pair.Value.hasUwbPose)
                     _remove.Add(pair.Key);
                 else
-                    track.rosterHeld = false;
+                    pair.Value.rosterHeld = false;
             }
             for (int i = 0; i < _remove.Count; i++)
                 Despawn(_remove[i]);
+        }
+
+        /// <summary>回到等待开赛、尚无玩家列表时调用：允许再次显示全部 UWB 标签。</summary>
+        public void ClearMatchRoster()
+        {
+            _hasMatchRoster = false;
+            _rosterIds.Clear();
+            foreach (Track track in _tracks.Values)
+                track.rosterHeld = false;
         }
 
         void EnsureRosterPlayer(VenueRosterEntry entry, int slotIndex)
@@ -372,8 +429,14 @@ namespace LetsPiu.Character
 
         void Accept(VenuePlayerSnapshot snapshot)
         {
+            // 已有玩家列表后，忽略未绑定到名册的标签，不再生成小人
+            if (_hasMatchRoster && !_rosterIds.Contains(snapshot.id))
+                return;
+
             Track track = GetOrCreate(snapshot.id);
             track.hasUwbPose = true;
+            if (track.view != null)
+                track.view.SetLocationLost(false);
             // 优先用快照时间（绕路拐点会略早于终点），否则用本地到达时刻
             double arrival = snapshot.time > 1d ? snapshot.time : Time.timeAsDouble;
             double wallNow = Time.timeAsDouble;

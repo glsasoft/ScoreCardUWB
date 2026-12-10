@@ -18,7 +18,7 @@ namespace LetsPiu.Character.Uwb
         [SerializeField] UwbSourceMode sourceMode = UwbSourceMode.LiveWs;
 
         [Header("WebSocket（LiveWs / IPS Tool）")]
-        [SerializeField] string wsUrl = "ws://192.168.110.254:8080/api/v1/ws";
+        [SerializeField] string wsUrl = "ws://localhost:8080/api/v1/ws";
 
         [Header("MQTT（LiveMqtt）")]
         [SerializeField] string mqttBrokerUrl = "mqtt://192.168.0.15:1883";
@@ -1048,6 +1048,16 @@ namespace LetsPiu.Character.Uwb
         void OnMqttConnected()
         {
             Debug.Log("[UwbRuntime] MQTT connected");
+            UnityMainThread.Post(CloseServerAlert);
+        }
+
+        const string ServerAlertTitle = "服务器连接失败";
+
+        void CloseServerAlert()
+        {
+            _alertShown = false;
+            if (UwbSettingsPanel.Current != null)
+                UwbSettingsPanel.Current.CloseAlertIfTitle(ServerAlertTitle);
         }
 
         void OnMqttConnectFailed(string error)
@@ -1061,6 +1071,7 @@ namespace LetsPiu.Character.Uwb
         void OnWsConnected()
         {
             Debug.Log("[UwbRuntime] WS connected");
+            UnityMainThread.Post(CloseServerAlert);
         }
 
         void OnWsConnectFailed(string error)

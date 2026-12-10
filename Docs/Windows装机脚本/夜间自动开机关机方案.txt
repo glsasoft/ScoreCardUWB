@@ -20,9 +20,22 @@
 之后改时间或关闭以面板为准，不会被再次覆盖。
 关闭开关并保存时，会卸载上述三个任务。
 
+4) ScoreCardUWB-MorningStart（2026-12-09 新增）
+   开机时刻在已登录用户的桌面会话里检查 UWB 是否在运行，没运行就启动。
+   原因：休眠恢复不会重新登录，启动文件夹的自启不会再跑；休眠前若手动关过 UWB，唤醒后没人拉起。
+   日志：C:\ProgramData\ScoreCard\morning-start-uwb.log
+
+另外应用时会把电源方案的「无人值守睡眠超时」（UNATTENDSLEEP）设为 0（不超时）。
+原因：定时唤醒属于无人值守唤醒，Windows 约 2 分钟无操作就会再次睡眠（日志原因 System Idle），
+2026-12-09 实测 09:00 唤醒后 09:01:37 又被自动休眠。
+
+升级：系统任务脚本有版本号，已启用的旧机器升级包后首次启动会按已保存的时间自动重写一次任务；
+若失败，在设置面板点一次「保存并应用」。
+
 守护脚本与日志：
   C:\ProgramData\ScoreCard\night-power-guard.ps1
   C:\ProgramData\ScoreCard\night-power-guard.log
+  C:\ProgramData\ScoreCard\morning-start-uwb.ps1
 
 注意：
 - Realtek 魔术包 WOL 仍可用于人工远程唤醒；若唤醒时仍处在夜间窗口内，NightGuard 会再次休眠。

@@ -83,7 +83,7 @@ namespace LetsPiu.Character.Uwb
         /// <summary>已生效模式索引 0~3</summary>
         int _appliedTab;
 
-        string _wsUrl = "ws://192.168.110.254:8080/api/v1/ws";
+        string _wsUrl = "ws://localhost:8080/api/v1/ws";
         string _mqttUrl = "";
         string _mqttTopic = "";
         string _mqttClientId = "";
@@ -233,6 +233,12 @@ namespace LetsPiu.Character.Uwb
             _alertTitle = title ?? "";
             _alertBody = body ?? "";
             _alertVisible = true;
+        }
+
+        public void CloseAlertIfTitle(string title)
+        {
+            if (_alertVisible && _alertTitle == title)
+                _alertVisible = false;
         }
 
         void Update()
@@ -385,7 +391,7 @@ namespace LetsPiu.Character.Uwb
                         GUILayout.Label("真机 WebSocket（IPS Tool）", _title);
                         GUILayout.Label("开机默认；应用后将持续使用此模式。", _label);
                         _wsUrl = LabeledField("WS URL", _wsUrl);
-                        GUILayout.Label("例: ws://192.168.110.254:8080/api/v1/ws", _label);
+                        GUILayout.Label("例: ws://localhost:8080/api/v1/ws", _label);
                         GUILayout.Label(RecordLogLabel(), _label);
                         break;
                     case 1:
@@ -1160,7 +1166,7 @@ namespace LetsPiu.Character.Uwb
             _appliedTab = ModeToIndex(mode);
             _editTab = _appliedTab;
             _wsUrl = string.IsNullOrWhiteSpace(d.wsUrl)
-                ? "ws://192.168.110.254:8080/api/v1/ws"
+                ? "ws://localhost:8080/api/v1/ws"
                 : d.wsUrl;
             _mqttUrl = d.mqttBrokerUrl ?? "";
             _mqttTopic = d.mqttTopic ?? "";

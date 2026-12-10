@@ -279,6 +279,8 @@ namespace LetsPiu.UI.ScoreCardRuntime
             UwbLastKillReplay.Cleanup();
             UwbHighlightHost.Current?.Clear();
             VenueCombatFxPlayer.Current?.ClearAllBuffs();
+            // 回等待页后允许再次显示全部 UWB 标签，直到下一次收到玩家列表
+            VenuePlayerSync.Current?.ClearMatchRoster();
             UwbPreMatchWaitPanel.OpenIfNeeded();
             if (host != null)
                 yield return host.FadeFromBlack();
@@ -613,12 +615,18 @@ namespace LetsPiu.UI.ScoreCardRuntime
 
         /// <summary>
         /// 无 UWB 定位时也按名册在出生点生成/保留小人，底栏卡片才有数据源。
+        /// 名册为空时放开全部标签；名册非空时只保留名单内小人。
         /// </summary>
         static void SyncVenueRosterFromMatch(ScoreCardMatchData match)
         {
             var sync = VenuePlayerSync.Current;
-            if (sync == null || match == null)
+            if (sync == null)
                 return;
+            if (match == null)
+            {
+                sync.ClearMatchRoster();
+                return;
+            }
 
             match.SyncTeamListAliases();
             s_RosterBuf.Clear();
@@ -632,11 +640,23 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 AppendRosterPlayers(match.team5List ?? match.purpleTeamList, s_RosterBuf);
             }
 
-            if (UwbHudData.ExpectedRoster != s_RosterBuf.Count && s_RosterBuf.Count > 0)
+            if (s_RosterBuf.Count == 0)
+            {
+                sync.ClearMatchRoster();
+                return;
+            }
+
+            if (UwbHudData.ExpectedRoster != s_RosterBuf.Count)
                 UwbHudData.NotifyNewMatchRoster(s_RosterBuf.Count);
 
             sync.SyncRosterPlayers(s_RosterBuf);
             ApplyAllianceTeamColors(sync, match);
+        }
+
+        /// <summary>S1/S2 等路径：按 Hub 里当前场次同步名册（无玩家则放开全部标签）。</summary>
+        public static void SyncVenueRosterFromHub()
+        {
+            SyncVenueRosterFromMatch(ScoreCardMatchDataHub.Current);
         }
 
         static bool s_AllianceTinted;

@@ -68,25 +68,33 @@ namespace LetsPiu.Character
             switch (type)
             {
                 case "ShootHit":
-                    PlayShootToward(
+                    float hitFlight = PlayShootToward(
                         actorId,
                         targetId,
                         venueTeam == 1
                             ? "Attack/Man/VFX_UWB_2.5DView_Man_Attack_Red"
-                            : "Attack/Man/VFX_UWB_2.5DView_Man_Attack_Blue");
-                    PlayAtPlayer(targetId, "Attack/Man/VFX_UWB_2.5DView_Attack_Behit01");
-                    if (targetId > 0 && TryFindView(targetId, out VenuePlayerView hitView))
-                        hitView.FlashHit();
+                            : "Attack/Man/VFX_UWB_2.5DView_Man_Attack_Blue",
+                        venueTeam == 1);
+                    AfterFlight(hitFlight, () =>
+                    {
+                        PlayAtPlayer(targetId, "Attack/Man/VFX_UWB_2.5DView_Attack_Behit01");
+                        if (targetId > 0 && TryFindView(targetId, out VenuePlayerView hitView))
+                            hitView.FlashHit();
+                    });
                     break;
                 case "ShootKill":
-                    PlayShootToward(
+                    float killFlight = PlayShootToward(
                         actorId,
                         targetId,
                         venueTeam == 1
                             ? "Attack/Man/VFX_UWB_2.5DView_Man_Attack_Red"
-                            : "Attack/Man/VFX_UWB_2.5DView_Man_Attack_Blue");
-                    PlayAtPlayer(targetId, "Attack/Man/VFX_UWB_2.5DView_Attack_Dead");
-                    TryToggleChild(targetId, "VFX_UWB_2.5DView_Attack_Dead", true);
+                            : "Attack/Man/VFX_UWB_2.5DView_Man_Attack_Blue",
+                        venueTeam == 1);
+                    AfterFlight(killFlight, () =>
+                    {
+                        PlayAtPlayer(targetId, "Attack/Man/VFX_UWB_2.5DView_Attack_Dead");
+                        TryToggleChild(targetId, "VFX_UWB_2.5DView_Attack_Dead", true);
+                    });
                     ClearBuff(targetId);
                     break;
                 case "TowerKill":
@@ -237,10 +245,26 @@ namespace LetsPiu.Character
             TryToggleChild(playerId, childName, false);
         }
 
-        void PlayShootToward(int shooterId, int victimId, string attackFxPath)
+        // 受击表现等弹道飞到再播
+        System.Collections.IEnumerator RunAfter(float delay, System.Action action)
+        {
+            yield return new WaitForSeconds(delay);
+            action();
+        }
+
+        void AfterFlight(float flight, System.Action action)
+        {
+            if (flight <= 0f)
+                action();
+            else
+                StartCoroutine(RunAfter(flight, action));
+        }
+
+        // 返回弹道飞行时长，没有弹道时为 0
+        float PlayShootToward(int shooterId, int victimId, string attackFxPath, bool red)
         {
             if (shooterId <= 0 || !TryFindView(shooterId, out VenuePlayerView shooter))
-                return;
+                return 0f;
 
             Vector3 aimPoint = shooter.transform.position + shooter.transform.forward * 8f;
             Quaternion? face = null;
@@ -256,18 +280,46 @@ namespace LetsPiu.Character
                 }
             }
 
-            SpawnFx(attackFxPath, shooter.transform.position, shooter.transform, face);
+            // 枪焰挂在美术挂点 Point003 上；找不到才退回角色根
+            Transform muzzleTf = shooter.MuzzleTransform;
+            Transform fxParent = muzzleTf != null ? muzzleTf : shooter.transform;
+            SpawnFx(attackFxPath, shooter.MuzzleWorldPosition, fxParent, face, atMuzzle: muzzleTf != null);
             shooter.FireToward(aimPoint);
+
+            return VenueBulletTracer.Instance.Fire(shooter.MuzzleWorldPosition, aimPoint, red);
         }
 
         /// <summary>最后击杀回顾用：演员不在 VenuePlayerSync 里，直接按 Transform 播枪口特效。</summary>
         public void PlayReplayMuzzle(Transform shooter, int venueTeam, Quaternion face)
         {
+            Transform muzzleTf = FindMuzzleOn(shooter);
+            Vector3 pos = muzzleTf != null
+                ? muzzleTf.position
+                : shooter.position + Vector3.up * 1.2f + shooter.forward * 0.4f;
             SpawnFx(
                 venueTeam == 1
                     ? "Attack/Man/VFX_UWB_2.5DView_Man_Attack_Red"
                     : "Attack/Man/VFX_UWB_2.5DView_Man_Attack_Blue",
-                shooter.position, shooter, face);
+                pos, muzzleTf != null ? muzzleTf : shooter, face, atMuzzle: muzzleTf != null);
+        }
+
+        static Transform FindMuzzleOn(Transform root)
+        {
+            if (root == null)
+                return null;
+            foreach (Transform c in root.GetComponentsInChildren<Transform>(true))
+            {
+                if (c.name == "Point003")
+                    return c;
+            }
+
+            foreach (Transform c in root.GetComponentsInChildren<Transform>(true))
+            {
+                if (c.name == "gun_point")
+                    return c;
+            }
+
+            return null;
         }
 
         /// <summary>最后击杀回顾用：被击杀者的受击与死亡特效。</summary>
@@ -375,7 +427,12 @@ namespace LetsPiu.Character
             return venue;
         }
 
-        void SpawnFx(string relativePath, Vector3 worldPos, Transform parent, Quaternion? worldRotation)
+        void SpawnFx(
+            string relativePath,
+            Vector3 worldPos,
+            Transform parent,
+            Quaternion? worldRotation,
+            bool atMuzzle = false)
         {
             GameObject prefab = ResolvePrefab(relativePath);
             if (prefab == null)
@@ -387,7 +444,8 @@ namespace LetsPiu.Character
             if (parent != null)
             {
                 go.transform.SetParent(parent, false);
-                go.transform.localPosition = Vector3.up * 0.1f;
+                // 挂在 Point003 时贴挂点；挂在角色根时抬高一点避免埋脚底
+                go.transform.localPosition = atMuzzle ? Vector3.zero : Vector3.up * 0.1f;
                 if (worldRotation.HasValue)
                     go.transform.rotation = worldRotation.Value;
                 else

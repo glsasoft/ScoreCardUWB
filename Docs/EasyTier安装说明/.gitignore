@@ -1,0 +1,30 @@
+# 构建产物
+et-vpn-app/target/
+et-vpn-app/out/
+target/
+out/
+
+# 签名材料与密码，任何情况下都不要提交
+*.jks
+*.keystore
+*.p12
+*.pk8
+*.pem
+*.x509.pem
+keystore.properties
+local.properties
+.env
+.env.*
+
+# 设备上的运行时配置（含网络密钥）
+config.json
+config.json.tmp
+status.txt
+
+# 个人笔记与系统文件
+TODO.txt
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log

@@ -21,7 +21,7 @@ namespace LetsPiu.Character
         const float ProtectFlashIntensity = 10f;
         static readonly Color ProtectFlashColor = new Color(0.4f, 1f, 0f, 1f);
 
-        /// <summary>复活保护时长（秒）。后端还没给保护时长字段，先用这个固定值。</summary>
+        /// <summary>复活保护时长（秒）。ScoreCardUnity 比分牌无此字段，UWB 固定写死。</summary>
         public static float DefaultProtectSeconds = 3f;
 
         const float HitFlashSeconds = 0.15f;
@@ -50,6 +50,19 @@ namespace LetsPiu.Character
                 return;
             m_Role.hitFlashColor = HitFlashColor;
             m_FlashLeft = HitFlashSeconds;
+        }
+
+        bool m_LocationLost;
+
+        /// <summary>定位暂失虚化；恢复定位时关掉。</summary>
+        public void SetLocationLost(bool lost)
+        {
+            if (m_LocationLost == lost)
+                return;
+            m_LocationLost = lost;
+            if (m_Role == null)
+                m_Role = GetComponentInChildren<RoleMaterialController>(true);
+            m_Role?.SetLocationLostLook(lost);
         }
 
         public void OnDied()

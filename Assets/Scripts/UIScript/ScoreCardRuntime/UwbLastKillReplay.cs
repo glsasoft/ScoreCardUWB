@@ -6,59 +6,310 @@ using UnityEngine;
 namespace LetsPiu.UI.ScoreCardRuntime
 {
     /// <summary>
-    /// 记住本场最后一次击杀的射击者与被击杀者，比赛结束时回顾用。
-    /// 只有击杀会写入「最后击杀」，普通命中不会覆盖它；没有任何击杀时才退而求其次用最后一次命中。
+    /// 持续采样场上小人位姿，击杀时封存前后各约 1 秒的轨迹，比赛结束回顾用。
+    /// 只有击杀会写入「最后击杀」；没有任何击杀时才退而求其次用最后一次命中。
     /// 新一局开始（S4 / BEGIN_PLAY）清空。
     /// </summary>
     public static class UwbLastKillRecorder
     {
-        struct Record
+        const float SampleInterval = 0.1f;
+        const float PreSeconds = 1f;
+        const float PostSeconds = 1f;
+        const int RingCapacity = 24;
+
+        struct PoseSample
+        {
+            public float time;
+            public Vector3 pos;
+            public Quaternion rot;
+            public int team;
+        }
+
+        sealed class Ring
+        {
+            public readonly PoseSample[] samples = new PoseSample[RingCapacity];
+            public int count;
+            public int next;
+            public float lastSampleTime = -999f;
+
+            public void Push(PoseSample s)
+            {
+                samples[next] = s;
+                next = (next + 1) % RingCapacity;
+                if (count < RingCapacity)
+                    count++;
+                lastSampleTime = s.time;
+            }
+
+            public bool TryLatest(out PoseSample s)
+            {
+                s = default;
+                if (count <= 0)
+                    return false;
+                int i = (next - 1 + RingCapacity) % RingCapacity;
+                s = samples[i];
+                return true;
+            }
+
+            // 取出 [fromTime, toTime] 内的样本，按时间升序写入 dst
+            public void CopyRange(float fromTime, float toTime, List<PoseSample> dst)
+            {
+                for (int k = 0; k < count; k++)
+                {
+                    int i = (next - count + k + RingCapacity) % RingCapacity;
+                    PoseSample s = samples[i];
+                    if (s.time + 0.0001f < fromTime)
+                        continue;
+                    if (s.time - 0.0001f > toTime)
+                        break;
+                    dst.Add(s);
+                }
+            }
+        }
+
+        struct Clip
         {
             public int shooterId;
             public int victimId;
+            public int shooterTeam;
+            public int victimTeam;
             public bool hasPos;
             public Vector3 shooterPos;
             public Vector3 victimPos;
+            public Quaternion shooterRot;
+            public Quaternion victimRot;
+            public float killTime;
+            public float postUntil;
+            public bool postDone;
+            public readonly List<PoseSample> shooterTrack;
+            public readonly List<PoseSample> victimTrack;
+
+            public Clip(int sid, int vid)
+            {
+                shooterId = sid;
+                victimId = vid;
+                shooterTeam = victimTeam = 0;
+                hasPos = false;
+                shooterPos = victimPos = Vector3.zero;
+                shooterRot = victimRot = Quaternion.identity;
+                killTime = postUntil = 0f;
+                postDone = true;
+                shooterTrack = new List<PoseSample>(RingCapacity);
+                victimTrack = new List<PoseSample>(RingCapacity);
+            }
         }
 
-        static Record s_Kill;
-        static Record s_Hit;
+        static Clip s_Kill = new Clip(0, 0);
+        static Clip s_Hit = new Clip(0, 0);
+        static readonly Dictionary<int, Ring> s_Rings = new Dictionary<int, Ring>(32);
         static readonly List<VenuePlayerView> s_Views = new List<VenuePlayerView>(16);
+        static readonly List<int> s_ScratchIds = new List<int>(32);
+        static Host s_Host;
+
+        sealed class Host : MonoBehaviour
+        {
+            void LateUpdate() => Tick();
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void Boot()
+        {
+            if (s_Host != null)
+                return;
+            var go = new GameObject("UwbLastKillRecorderHost");
+            Object.DontDestroyOnLoad(go);
+            s_Host = go.AddComponent<Host>();
+        }
 
         public static void Clear()
         {
-            s_Kill = default;
-            s_Hit = default;
+            s_Kill = new Clip(0, 0);
+            s_Hit = new Clip(0, 0);
+            s_Rings.Clear();
         }
 
         public static void RecordKill(int shooterId, int victimId)
         {
             if (shooterId <= 0 || victimId <= 0 || shooterId == victimId)
                 return;
-            s_Kill = new Record { shooterId = shooterId, victimId = victimId };
-            CollectViews();
-            if (TryFind(shooterId, out VenuePlayerView s) && TryFind(victimId, out VenuePlayerView v))
-            {
-                s_Kill.hasPos = true;
-                s_Kill.shooterPos = s.transform.position;
-                s_Kill.victimPos = v.transform.position;
-            }
+            Seal(ref s_Kill, shooterId, victimId, keepPost: true);
         }
 
         public static void RecordHit(int shooterId, int victimId)
         {
             if (shooterId <= 0 || victimId <= 0 || shooterId == victimId)
                 return;
-            s_Hit = new Record { shooterId = shooterId, victimId = victimId };
+            // 命中只作没有击杀时的兜底，不占「最后击杀」位；同样封存当时位姿
+            Seal(ref s_Hit, shooterId, victimId, keepPost: false);
+        }
+
+        static void Seal(ref Clip clip, int shooterId, int victimId, bool keepPost)
+        {
+            float now = Time.time;
+            EnsureSampled(now);
+
+            clip = new Clip(shooterId, victimId)
+            {
+                killTime = now,
+                postUntil = keepPost ? now + PostSeconds : now,
+                postDone = !keepPost,
+            };
+
+            if (s_Rings.TryGetValue(shooterId, out Ring sr))
+            {
+                sr.CopyRange(now - PreSeconds, now, clip.shooterTrack);
+                if (sr.TryLatest(out PoseSample latest))
+                {
+                    clip.shooterPos = latest.pos;
+                    clip.shooterRot = latest.rot;
+                    clip.shooterTeam = latest.team;
+                    clip.hasPos = true;
+                }
+            }
+
+            if (s_Rings.TryGetValue(victimId, out Ring vr))
+            {
+                vr.CopyRange(now - PreSeconds, now, clip.victimTrack);
+                if (vr.TryLatest(out PoseSample latest))
+                {
+                    clip.victimPos = latest.pos;
+                    clip.victimRot = latest.rot;
+                    clip.victimTeam = latest.team;
+                    clip.hasPos = true;
+                }
+            }
+
+            // 环里没有时，当场再取一次
+            if (!clip.hasPos)
+                TryFillFromSync(ref clip);
+            else
+            {
+                if (clip.shooterTrack.Count == 0)
+                    TryFillOne(ref clip, shooter: true);
+                if (clip.victimTrack.Count == 0)
+                    TryFillOne(ref clip, shooter: false);
+            }
+        }
+
+        static void TryFillFromSync(ref Clip clip)
+        {
+            bool okS = TryFillOne(ref clip, shooter: true);
+            bool okV = TryFillOne(ref clip, shooter: false);
+            clip.hasPos = okS && okV;
+            if (!clip.hasPos && (okS || okV))
+                clip.hasPos = true;
+        }
+
+        static bool TryFillOne(ref Clip clip, bool shooter)
+        {
+            int id = shooter ? clip.shooterId : clip.victimId;
+            var sync = VenuePlayerSync.Current;
+            if (sync == null || !sync.TryGetWorldPose(id, out Vector3 pos, out Quaternion rot, out int team))
+                return false;
+            if (shooter)
+            {
+                clip.shooterPos = pos;
+                clip.shooterRot = rot;
+                clip.shooterTeam = team;
+                clip.shooterTrack.Add(new PoseSample { time = Time.time, pos = pos, rot = rot, team = team });
+            }
+            else
+            {
+                clip.victimPos = pos;
+                clip.victimRot = rot;
+                clip.victimTeam = team;
+                clip.victimTrack.Add(new PoseSample { time = Time.time, pos = pos, rot = rot, team = team });
+            }
+
+            return true;
+        }
+
+        static void Tick()
+        {
+            float now = Time.time;
+            EnsureSampled(now);
+
+            if (s_Kill.shooterId > 0 && !s_Kill.postDone)
+                AppendPost(ref s_Kill, now);
+        }
+
+        static void EnsureSampled(float now)
+        {
+            var sync = VenuePlayerSync.Current;
+            if (sync == null)
+                return;
+
+            s_Views.Clear();
+            sync.CollectViews(s_Views);
+            s_ScratchIds.Clear();
+            for (int i = 0; i < s_Views.Count; i++)
+            {
+                VenuePlayerView v = s_Views[i];
+                if (v == null || v.Id <= 0)
+                    continue;
+                s_ScratchIds.Add(v.Id);
+                if (!s_Rings.TryGetValue(v.Id, out Ring ring))
+                {
+                    ring = new Ring();
+                    s_Rings[v.Id] = ring;
+                }
+
+                if (now - ring.lastSampleTime < SampleInterval)
+                    continue;
+                if (!sync.TryGetWorldPose(v.Id, out Vector3 pos, out Quaternion rot, out int team))
+                    continue;
+                ring.Push(new PoseSample { time = now, pos = pos, rot = rot, team = team });
+            }
+
+            // 清掉已经不在场上的环，避免字典无限涨；正在封存 post 的两人先留着
+            if (s_Rings.Count > s_ScratchIds.Count + 4)
+            {
+                s_ScratchIds.Clear();
+                foreach (var kv in s_Rings)
+                {
+                    int id = kv.Key;
+                    if (id == s_Kill.shooterId || id == s_Kill.victimId)
+                        continue;
+                    bool alive = false;
+                    for (int i = 0; i < s_Views.Count; i++)
+                    {
+                        if (s_Views[i] != null && s_Views[i].Id == id)
+                        {
+                            alive = true;
+                            break;
+                        }
+                    }
+
+                    if (!alive)
+                        s_ScratchIds.Add(id);
+                }
+
+                for (int i = 0; i < s_ScratchIds.Count; i++)
+                    s_Rings.Remove(s_ScratchIds[i]);
+            }
+        }
+
+        static void AppendPost(ref Clip clip, float now)
+        {
+            var sync = VenuePlayerSync.Current;
+            if (sync != null)
+            {
+                if (sync.TryGetWorldPose(clip.shooterId, out Vector3 sp, out Quaternion sr, out int st))
+                    clip.shooterTrack.Add(new PoseSample { time = now, pos = sp, rot = sr, team = st });
+                if (sync.TryGetWorldPose(clip.victimId, out Vector3 vp, out Quaternion vr, out int vt))
+                    clip.victimTrack.Add(new PoseSample { time = now, pos = vp, rot = vr, team = vt });
+            }
+
+            if (now >= clip.postUntil)
+                clip.postDone = true;
         }
 
         /// <summary>
-        /// 选出回顾用的两个人：最后击杀 → 最后命中 → 场上随机两个敌对玩家。
-        /// 位置优先用击杀当时记下的，记录里没有就取场上现在的；取不到位置的记录视为无效，往下一级找。
+        /// 选出回顾用的两个人：整场最后一次击杀；若整场没有击杀，用最后一次射击（命中）。
+        /// 两者都没有则不播。位置用封存的瞬间位姿，不依赖结束时人还在场上。
         /// </summary>
         public static bool TryPick(out int shooterId, out int victimId, out Vector3 shooterPos, out Vector3 victimPos, out string source)
         {
-            CollectViews();
             if (TryUse(s_Kill, out shooterId, out victimId, out shooterPos, out victimPos))
             {
                 source = "最后击杀";
@@ -67,84 +318,26 @@ namespace LetsPiu.UI.ScoreCardRuntime
 
             if (TryUse(s_Hit, out shooterId, out victimId, out shooterPos, out victimPos))
             {
-                source = "最后命中";
+                source = "最后射击";
                 return true;
             }
 
-            if (TryRandomHostile(out shooterId, out victimId, out shooterPos, out victimPos))
-            {
-                source = "随机敌对";
-                return true;
-            }
-
+            shooterId = victimId = 0;
+            shooterPos = victimPos = Vector3.zero;
             source = "无";
             return false;
         }
 
-        static bool TryUse(Record r, out int shooterId, out int victimId, out Vector3 shooterPos, out Vector3 victimPos)
+        static bool TryUse(Clip r, out int shooterId, out int victimId, out Vector3 shooterPos, out Vector3 victimPos)
         {
             shooterId = r.shooterId;
             victimId = r.victimId;
             shooterPos = victimPos = Vector3.zero;
-            if (r.shooterId <= 0 || r.victimId <= 0)
+            if (r.shooterId <= 0 || r.victimId <= 0 || !r.hasPos)
                 return false;
-            if (r.hasPos)
-            {
-                shooterPos = r.shooterPos;
-                victimPos = r.victimPos;
-                return true;
-            }
-
-            if (!TryFind(r.shooterId, out VenuePlayerView s) || !TryFind(r.victimId, out VenuePlayerView v))
-                return false;
-            shooterPos = s.transform.position;
-            victimPos = v.transform.position;
+            shooterPos = r.shooterPos;
+            victimPos = r.victimPos;
             return true;
-        }
-
-        static bool TryRandomHostile(out int shooterId, out int victimId, out Vector3 shooterPos, out Vector3 victimPos)
-        {
-            shooterId = victimId = 0;
-            shooterPos = victimPos = Vector3.zero;
-            int n = s_Views.Count;
-            if (n < 2)
-                return false;
-            int start = Random.Range(0, n);
-            for (int i = 0; i < n; i++)
-            {
-                VenuePlayerView a = s_Views[(start + i) % n];
-                if (a == null)
-                    continue;
-                int off = Random.Range(0, n);
-                for (int j = 0; j < n; j++)
-                {
-                    VenuePlayerView b = s_Views[(off + j) % n];
-                    if (b == null || b == a || b.Team == a.Team)
-                        continue;
-                    shooterId = a.Id;
-                    victimId = b.Id;
-                    shooterPos = a.transform.position;
-                    victimPos = b.transform.position;
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        static bool TryFind(int id, out VenuePlayerView view)
-        {
-            for (int i = 0; i < s_Views.Count; i++)
-            {
-                if (s_Views[i] != null && s_Views[i].Id == id)
-                {
-                    view = s_Views[i];
-                    return true;
-                }
-            }
-
-            view = null;
-            return false;
         }
 
         static void CollectViews()
@@ -153,10 +346,25 @@ namespace LetsPiu.UI.ScoreCardRuntime
             VenuePlayerSync.Current?.CollectViews(s_Views);
         }
 
+        /// <summary>回顾用队伍色：优先封存值，场上找不到人也不丢颜色。</summary>
         public static int TeamOfView(int id)
         {
+            if (s_Kill.shooterId == id)
+                return s_Kill.shooterTeam;
+            if (s_Kill.victimId == id)
+                return s_Kill.victimTeam;
+            if (s_Hit.shooterId == id)
+                return s_Hit.shooterTeam;
+            if (s_Hit.victimId == id)
+                return s_Hit.victimTeam;
             CollectViews();
-            return TryFind(id, out VenuePlayerView v) ? v.Team : 0;
+            for (int i = 0; i < s_Views.Count; i++)
+            {
+                if (s_Views[i] != null && s_Views[i].Id == id)
+                    return s_Views[i].Team;
+            }
+
+            return 0;
         }
     }
 
@@ -247,7 +455,8 @@ namespace LetsPiu.UI.ScoreCardRuntime
 
             cam.fieldOfView = ReplayFov;
             Vector3 chestOffset = Vector3.up * EyeHeight;
-            Vector3 muzzle = s + dir * 0.6f + chestOffset;
+            // 优先用演员身上的 Point003 枪口；没有再估胸口前一点
+            Vector3 muzzle = shooter != null ? shooter.MuzzleWorldPosition : (s + dir * 0.6f + chestOffset);
             Vector3 victimChest = v + chestOffset;
             Color tracerColor = shooterTeam == 1 ? new Color(1f, 0.35f, 0.3f) : new Color(0.25f, 0.55f, 1f);
 
