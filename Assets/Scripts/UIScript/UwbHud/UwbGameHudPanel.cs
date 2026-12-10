@@ -559,6 +559,18 @@ namespace LetsPiu.UI
                 player.name = view.DisplayName;
                 player.hp = view.Hp;
                 player.maxHp = view.MaxHp;
+                if (ScoreCardCombatState.TryGet(view.Id, out var combat) && combat.hp > 0)
+                {
+                    player.armor = combat.armor;
+                    player.hasRedBuff = combat.hasRedBuff;
+                    player.hasBlueBuff = combat.hasBlueBuff;
+                }
+                else
+                {
+                    player.armor = 0;
+                    player.hasRedBuff = false;
+                    player.hasBlueBuff = false;
+                }
                 player.headWorld = view.HeadWorldPosition;
                 player.avatar = UwbHudData.GetAvatar(view.Id);
                 if (UwbHudData.TryGetStats(view.Id, out UwbHudData.PlayerStats stats))

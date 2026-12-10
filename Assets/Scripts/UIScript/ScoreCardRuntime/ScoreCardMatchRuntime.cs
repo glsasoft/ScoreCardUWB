@@ -482,13 +482,49 @@ namespace LetsPiu.UI.ScoreCardRuntime
             if (buff == null || !ScoreCardPlayerMergeUtil.ApplyBuffCapturedEvent(match, buff))
                 return;
 
-            ScoreCardMatchDataHub.Publish(match);
-            SyncHudFromMatch(match);
-
             var capturer = buff.ResolveCapturer();
             int id = capturer != null ? capturer.ResolvePlayerId() : 0;
+            // 事件里可能没有带 buffList，本地补上以便标牌与重连恢复
+            EnsurePlayerBuffList(match, id, isRed);
+
+            ScoreCardMatchDataHub.Publish(match);
+            SyncCombatFromMatch(match, playHpFx: false);
+            SyncHudFromMatch(match);
+
             // venueTeam：1=红 0=蓝
             Emit(isRed ? ScoreCardCombatCueType.BuffRed : ScoreCardCombatCueType.BuffBlue, id, 0, isRed ? 1 : 0);
+        }
+
+        static void EnsurePlayerBuffList(ScoreCardMatchData match, int playerId, bool isRed)
+        {
+            if (match?.playerList == null)
+                return;
+            string keep = isRed ? ScoreCardPlayerBuffType.RedBuff : ScoreCardPlayerBuffType.BlueBuff;
+            for (int i = 0; i < match.playerList.Count; i++)
+            {
+                var p = match.playerList[i];
+                if (p == null)
+                    continue;
+                if (p.id == playerId && p.blood > 0)
+                {
+                    if (p.buffList == null)
+                        p.buffList = new List<string>(1);
+                    else
+                        p.buffList.Clear();
+                    p.buffList.Add(keep);
+                    continue;
+                }
+
+                if (p.buffList == null || p.buffList.Count == 0)
+                    continue;
+                // 同色互斥：其他人丢掉同色；异色保留（红蓝可并存于不同人）
+                for (int j = p.buffList.Count - 1; j >= 0; j--)
+                {
+                    if (string.Equals(p.buffList[j], keep, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(p.buffList[j], isRed ? ScoreCardPlayerBuffType.Red : ScoreCardPlayerBuffType.Blue, StringComparison.OrdinalIgnoreCase))
+                        p.buffList.RemoveAt(j);
+                }
+            }
         }
 
         static void SyncCombatFromMatch(
@@ -515,9 +551,17 @@ namespace LetsPiu.UI.ScoreCardRuntime
                     fx?.SeedHp(p.id, p.blood);
                 if (clearBodyFx && p.blood > 0)
                     fx?.ClearBodyCombatFx(p.id);
-                if (p.blood <= 0)
+                if (p.blood <= 0 && p.buffList != null && p.buffList.Count > 0)
+                    p.buffList.Clear();
+                bool hasRed = p.blood > 0 && ScoreCardPlayerBuffType.HasRed(p.buffList);
+                bool hasBlue = p.blood > 0 && ScoreCardPlayerBuffType.HasBlue(p.buffList);
+                if (p.blood <= 0 || (!hasRed && !hasBlue))
                     fx?.ClearBuff(p.id);
-                ScoreCardCombatState.Set(p.id, p.blood, maxHp);
+                else if (hasRed)
+                    fx?.RestoreBuff(p.id, true);
+                else
+                    fx?.RestoreBuff(p.id, false);
+                ScoreCardCombatState.Set(p.id, p.blood, maxHp, p.armor, hasRed, hasBlue);
 
                 if (p.blood <= 0)
                 {

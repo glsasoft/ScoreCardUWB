@@ -12,12 +12,15 @@ namespace LetsPiu.Character
         {
             public int hp;
             public int maxHp;
+            public int armor;
+            public bool hasRedBuff;
+            public bool hasBlueBuff;
             public bool hasCombat;
         }
 
         static readonly Dictionary<int, Entry> s_ByPlayer = new Dictionary<int, Entry>(64);
 
-        public static void Set(int playerId, int hp, int maxHp)
+        public static void Set(int playerId, int hp, int maxHp, int armor = 0, bool hasRedBuff = false, bool hasBlueBuff = false)
         {
             if (playerId <= 0)
                 return;
@@ -27,6 +30,9 @@ namespace LetsPiu.Character
             {
                 hp = hp,
                 maxHp = maxHp,
+                armor = armor,
+                hasRedBuff = hasRedBuff,
+                hasBlueBuff = hasBlueBuff,
                 hasCombat = true
             };
         }

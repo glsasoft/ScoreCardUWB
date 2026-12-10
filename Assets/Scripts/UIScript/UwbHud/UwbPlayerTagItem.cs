@@ -16,6 +16,9 @@ namespace LetsPiu.UI
         [SerializeField] TMP_Text nameText;
         [SerializeField] TMP_Text numberText;
         [SerializeField] CanvasGroup group;
+        [SerializeField] GameObject armorIcon;
+        [SerializeField] GameObject buffIconRed;
+        [SerializeField] GameObject buffIconBlue;
 
         [Tooltip("血条满格时填充条的宽度（画布单位）")]
         [SerializeField] float hpFullWidth = 110.5f;
@@ -48,6 +51,8 @@ namespace LetsPiu.UI
         string m_Name;
         Sprite m_Avatar;
         bool m_Dead;
+        int m_Armor = -1;
+        int m_Buff = -1;
 
         public void Apply(UwbHudPlayer player)
         {
@@ -76,6 +81,24 @@ namespace LetsPiu.UI
                 ApplyHp(player.hp, player.maxHp);
             }
 
+            int armor = player.armor > 0 ? 1 : 0;
+            if (m_Armor != armor)
+            {
+                m_Armor = armor;
+                if (armorIcon != null)
+                    armorIcon.SetActive(armor > 0);
+            }
+
+            int buff = player.hasRedBuff ? 1 : (player.hasBlueBuff ? 2 : 0);
+            if (m_Buff != buff)
+            {
+                m_Buff = buff;
+                if (buffIconRed != null)
+                    buffIconRed.SetActive(buff == 1);
+                if (buffIconBlue != null)
+                    buffIconBlue.SetActive(buff == 2);
+            }
+
             bool dead = player.IsDead;
             if (m_Dead != dead || group.alpha == 0f)
             {
@@ -98,7 +121,7 @@ namespace LetsPiu.UI
             hpFill.sizeDelta = size;
         }
 
-        static readonly string[] ChildNames = { "Bg", "Border", "Name", "HpTrack", "HpFill", "Avatar", "Badge", "Number" };
+        static readonly string[] ChildNames = { "Bg", "Border", "Name", "HpTrack", "HpFill", "Avatar", "Badge", "Number", "ArmorIcon", "BuffIcon_Red", "BuffIcon_Blue" };
 
         /// <summary>10/20 人档用完整标牌（头像、编号压头像下缘、姓名、血条）；40 人档只留姓名与血条。</summary>
         public void ApplyRosterDensity(UwbHudRosterMode mode)
@@ -157,6 +180,9 @@ namespace LetsPiu.UI
                 float trackW = CompactW - 16f;
                 Place(3, 8f, 22f, trackW, m_Base[3].size.y);
                 Place(4, 8f - hpLeftMargin, 22f, m_Base[4].size.x, m_Base[4].size.y);
+                Place(8, CompactW - 17f, 3f, 9f, 13f);
+                Place(9, CompactW - 32f, 2f, 14f, 14f);
+                Place(10, CompactW - 32f, 2f, 14f, 14f);
                 m_FullWidth = trackW + (hpFullWidth - m_Base[3].size.x);
             }
 

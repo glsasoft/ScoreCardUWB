@@ -24,6 +24,10 @@ namespace LetsPiu.Character
         /// <summary>复活保护时长（秒）。后端还没给保护时长字段，先用这个固定值。</summary>
         public static float DefaultProtectSeconds = 3f;
 
+        const float HitFlashSeconds = 0.15f;
+        const float HitFlashIntensity = 3f;
+        static readonly Color HitFlashColor = new Color(1f, 0.55f, 0.5f, 1f);
+
         enum Phase { Alive, Dead, Reborn }
 
         DeadSkinSwitcher m_Dead;
@@ -31,11 +35,21 @@ namespace LetsPiu.Character
         Phase m_Phase = Phase.Alive;
         float m_PhaseTime;
         float m_ProtectSeconds;
+        float m_FlashLeft;
 
         void Awake()
         {
             m_Dead = GetComponentInChildren<DeadSkinSwitcher>(true);
             m_Role = GetComponentInChildren<RoleMaterialController>(true);
+        }
+
+        /// <summary>受击短闪：只在活着且不在保护期时播，约 0.15 秒线性回落。</summary>
+        public void Flash()
+        {
+            if (m_Phase != Phase.Alive || m_Role == null)
+                return;
+            m_Role.hitFlashColor = HitFlashColor;
+            m_FlashLeft = HitFlashSeconds;
         }
 
         public void OnDied()
@@ -44,6 +58,7 @@ namespace LetsPiu.Character
                 return;
             m_Phase = Phase.Dead;
             m_PhaseTime = 0f;
+            m_FlashLeft = 0f;
             if (m_Role != null)
             {
                 m_Role.niloDissolveOn = false;
@@ -73,6 +88,13 @@ namespace LetsPiu.Character
 
         void Update()
         {
+            if (m_FlashLeft > 0f)
+            {
+                m_FlashLeft -= Time.deltaTime;
+                if (m_Role != null && m_Phase == Phase.Alive)
+                    m_Role.hitFlashIntensity = m_FlashLeft > 0f ? HitFlashIntensity * (m_FlashLeft / HitFlashSeconds) : 0f;
+            }
+
             if (m_Phase == Phase.Alive)
                 return;
 

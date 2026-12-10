@@ -530,6 +530,14 @@ namespace LetsPiu.UI
             LSprite badge = s_TagSprites["hud_tag_badge"];
             AddSprite(root, badge, Space.Local, "Badge", ox, oy);
             TMP_Text number = AddTagTextInRect(root, "number", badge, ox, oy, "Number");
+            Image armor = AddRaw(root, "ArmorIcon", "hud_tag_armor.png", Space.Local, 282f - ox, 40f - oy, 22f, 31f);
+            armor.gameObject.SetActive(false);
+            Image buffRed = AddRaw(root, "BuffIcon_Red", "hud_tag_buff.png", Space.Local, 250f - ox, 40f - oy, 28f, 28f);
+            buffRed.color = new Color(1f, 0.35f, 0.3f, 1f);
+            buffRed.gameObject.SetActive(false);
+            Image buffBlue = AddRaw(root, "BuffIcon_Blue", "hud_tag_buff.png", Space.Local, 250f - ox, 40f - oy, 28f, 28f);
+            buffBlue.color = new Color(0.35f, 0.75f, 1f, 1f);
+            buffBlue.gameObject.SetActive(false);
 
             var item = root.gameObject.AddComponent<UwbPlayerTagItem>();
             var so = new SerializedObject(item);
@@ -539,6 +547,9 @@ namespace LetsPiu.UI
             so.FindProperty("nameText").objectReferenceValue = name;
             so.FindProperty("numberText").objectReferenceValue = number;
             so.FindProperty("group").objectReferenceValue = group;
+            so.FindProperty("armorIcon").objectReferenceValue = armor.gameObject;
+            so.FindProperty("buffIconRed").objectReferenceValue = buffRed.gameObject;
+            so.FindProperty("buffIconBlue").objectReferenceValue = buffBlue.gameObject;
             so.ApplyModifiedPropertiesWithoutUndo();
 
             root.gameObject.SetActive(false);

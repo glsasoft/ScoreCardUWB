@@ -52,6 +52,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
         CancellationTokenSource _cts;
         readonly List<VenuePlayerView> _views = new List<VenuePlayerView>(32);
         readonly Dictionary<int, int> _blood = new Dictionary<int, int>(32);
+        readonly HashSet<int> _armor = new HashSet<int>();
         readonly Dictionary<int, int> _kills = new Dictionary<int, int>(32);
         readonly Dictionary<int, int> _deaths = new Dictionary<int, int>(32);
         readonly HashSet<int> _busy = new HashSet<int>();
@@ -228,6 +229,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
             _redScore = 0;
             _blueScore = 0;
             _blood.Clear();
+            _armor.Clear();
             _kills.Clear();
             _deaths.Clear();
             _busy.Clear();
@@ -238,6 +240,12 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 _blood[_red[i]] = MaxHp;
             for (int i = 0; i < _blue.Count; i++)
                 _blood[_blue[i]] = MaxHp;
+            // 每隔两人给一层护甲，挨第一下命中时先扣护甲、不扣血
+            foreach (int id in _blood.Keys)
+            {
+                if (id % 3 == 0)
+                    _armor.Add(id);
+            }
 
             // 赛前等待：走独立面板（与真实 S1～S2 投屏一致）
             UwbHudData.RedScore = 0;
@@ -291,6 +299,15 @@ namespace LetsPiu.UI.ScoreCardRuntime
 
                 if (_busy.Contains(victim) || BloodOf(victim) <= 0)
                     continue;
+
+                if (_armor.Remove(victim))
+                {
+                    Fire(ScoreCardMockMqtt.BuildEvent(
+                        ScoreCardSubCode.Shoot,
+                        BuildShoot("HIT", shooter, victim, BloodOf(victim), victimArmor: 0)));
+                    _hitCursor++;
+                    continue;
+                }
 
                 int dmg = Random.Range(hitDamageMin, hitDamageMax + 1);
                 // 残血再挨打时略增伤，更容易被补死
@@ -347,6 +364,15 @@ namespace LetsPiu.UI.ScoreCardRuntime
 
             bool red = _nextBuffRed;
             _nextBuffRed = !_nextBuffRed;
+            // 同色只保留一个持有者
+            _healScratch.Clear();
+            foreach (var pair in _buffHolders)
+            {
+                if (pair.Value == red)
+                    _healScratch.Add(pair.Key);
+            }
+            for (int i = 0; i < _healScratch.Count; i++)
+                _buffHolders.Remove(_healScratch[i]);
             _buffHolders[id] = red;
             string sub = red ? ScoreCardSubCode.RedBuffCaptured : ScoreCardSubCode.BlueBuffCaptured;
             Fire(ScoreCardMockMqtt.BuildNotice(sub, "{\"level\":1,\"mainPlayer\":" + BuildNoticePlayer(id) + "}"));
@@ -777,6 +803,11 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 sb.Append("\"initBullet\":15,");
                 sb.Append("\"type\":\"").Append(id == captainId ? "1" : "0").Append("\",");
                 sb.Append("\"blood\":").Append(blood).Append(',');
+                sb.Append("\"armor\":").Append(_armor.Contains(id) ? 1 : 0).Append(',');
+                if (_buffHolders.TryGetValue(id, out bool holdRed))
+                    sb.Append("\"buffList\":[\"").Append(holdRed ? "RED_BUFF" : "BLUE_BUFF").Append("\"],");
+                else
+                    sb.Append("\"buffList\":[],");
                 sb.Append("\"matchScore\":").Append(kills * 10).Append(',');
                 sb.Append("\"killFriendNum\":0,");
                 sb.Append("\"teamType\":\"").Append(teamType).Append("\",");
@@ -799,9 +830,12 @@ namespace LetsPiu.UI.ScoreCardRuntime
         string BuildPlayerPartial(int id, int blood)
         {
             int kills = StatOf(_kills, id);
+            string buff = "";
+            if (blood > 0 && _buffHolders.TryGetValue(id, out bool holdRed))
+                buff = ",\"buffList\":[\"" + (holdRed ? "RED_BUFF" : "BLUE_BUFF") + "\"]";
             return "{\"matchScore\":" + kills * 10 + ",\"killNum\":" + kills + ",\"assistNum\":0" +
                    ",\"name\":\"P" + id + "\",\"beKillNum\":" + StatOf(_deaths, id) +
-                   ",\"vestId\":" + id + ",\"id\":" + id + ",\"blood\":" + blood + "}";
+                   ",\"vestId\":" + id + ",\"id\":" + id + ",\"blood\":" + blood + buff + "}";
         }
 
         // NOTICE 里的玩家只带 name / vestId / id（见 ScoreCardBuffCapturedEventData 的注释）
@@ -816,7 +850,8 @@ namespace LetsPiu.UI.ScoreCardRuntime
             int victimId,
             int victimBlood,
             int shooterKillNum = -1,
-            int victimBeKillNum = -1)
+            int victimBeKillNum = -1,
+            int victimArmor = -1)
         {
             var sb = new StringBuilder(160);
             sb.Append("{\"type\":\"").Append(type).Append("\",");
@@ -825,6 +860,8 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 sb.Append(",\"killNum\":").Append(shooterKillNum);
             sb.Append("},\"victim\":{\"id\":").Append(victimId);
             sb.Append(",\"blood\":").Append(victimBlood);
+            if (victimArmor >= 0)
+                sb.Append(",\"armor\":").Append(victimArmor);
             if (victimBeKillNum >= 0)
                 sb.Append(",\"beKillNum\":").Append(victimBeKillNum);
             sb.Append("}}");

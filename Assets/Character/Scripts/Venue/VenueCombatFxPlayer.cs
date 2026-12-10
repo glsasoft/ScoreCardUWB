@@ -75,6 +75,8 @@ namespace LetsPiu.Character
                             ? "Attack/Man/VFX_UWB_2.5DView_Man_Attack_Red"
                             : "Attack/Man/VFX_UWB_2.5DView_Man_Attack_Blue");
                     PlayAtPlayer(targetId, "Attack/Man/VFX_UWB_2.5DView_Attack_Behit01");
+                    if (targetId > 0 && TryFindView(targetId, out VenuePlayerView hitView))
+                        hitView.FlashHit();
                     break;
                 case "ShootKill":
                     PlayShootToward(
@@ -160,6 +162,8 @@ namespace LetsPiu.Character
 
             _buffs.Clear();
         }
+
+        public void RestoreBuff(int playerId, bool red) => SetBuff(playerId, red);
 
         void SetBuff(int playerId, bool red)
         {

@@ -13,6 +13,9 @@ namespace LetsPiu.UI
         public string name;
         public int hp;
         public int maxHp = 100;
+        public int armor;
+        public bool hasRedBuff;
+        public bool hasBlueBuff;
         public int kills;
         public int deaths;
         public int reviveSeconds = -1;

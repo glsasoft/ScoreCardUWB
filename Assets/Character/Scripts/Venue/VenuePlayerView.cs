@@ -72,6 +72,8 @@ namespace LetsPiu.Character
         public int Hp => _hp;
         public int MaxHp => _maxHp;
 
+        public void FlashHit() => _life?.Flash();
+
         /// <summary>头顶标牌挂点的世界坐标（脚底上方 statusHeight）。</summary>
         public Vector3 HeadWorldPosition => _status != null ? _status.position : transform.position;
 
