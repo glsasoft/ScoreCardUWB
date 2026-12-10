@@ -23,6 +23,19 @@ namespace LetsPiu.Character
 
         public Transform Barrel => m_Barrel;
 
+        /// <summary>炮口朝外方向（炮管本地 -X，Point Light 在这一侧）。</summary>
+        public Vector3 MuzzleForward
+        {
+            get
+            {
+                Resolve();
+                if (m_Barrel == null)
+                    return transform.forward;
+                Vector3 f = -m_Barrel.right;
+                return f.sqrMagnitude > 0.0001f ? f.normalized : transform.forward;
+            }
+        }
+
         /// <summary>炮口世界位置（炮管上的 Point Light 挂点），找不到时退回炮身位置抬高。</summary>
         public Vector3 MuzzleWorld
         {
@@ -34,12 +47,16 @@ namespace LetsPiu.Character
                     Transform pl = m_Barrel.Find("Point Light");
                     if (pl != null)
                         return pl.position;
-                    return m_Barrel.position;
+                    return m_Barrel.position + MuzzleForward * 1.5f;
                 }
 
                 return transform.position + Vector3.up * 2f;
             }
         }
+
+        /// <summary>再沿炮口朝外挪一点，避免特效埋进炮管模型里。</summary>
+        public Vector3 MuzzleWorldOutward(float extraMeters = 1.2f) =>
+            MuzzleWorld + MuzzleForward * Mathf.Max(0f, extraMeters);
 
         void Awake()
         {

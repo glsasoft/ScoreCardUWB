@@ -39,7 +39,10 @@ namespace LetsPiu.UI.ScoreCardRuntime
         [SerializeField] float firstKillDelaySec = 40f;
         [SerializeField] float killIntervalSec = 50f;
         [SerializeField] int killsPerWave = 1;
-        [SerializeField] float towerIntervalSec = 100f;
+        /// <summary>每隔该秒数：红、蓝防御塔各攻击一次。</summary>
+        [SerializeField] float towerIntervalSec = 4f;
+        /// <summary>开打后多久第一次红蓝各打一炮（不含赛前等待）。</summary>
+        [SerializeField] float towerFirstDelaySec = 4f;
         [SerializeField] float buffFirstDelaySec = 15f;
         [SerializeField] float buffIntervalSec = 25f;
         [SerializeField] int buffHealPerSec = 5;
@@ -80,6 +83,9 @@ namespace LetsPiu.UI.ScoreCardRuntime
             }
 
             Current = this;
+            // 覆盖场景里旧序列化的 100/12，保证验收频次
+            towerIntervalSec = 4f;
+            towerFirstDelaySec = 4f;
             ScoreCardBattleMockToggle.KillCaptainAction = KillCaptain;
             ScoreCardBattleMockToggle.EndMatchAction = EndMatchWithLastKill;
             UwbRosterHooks.PushMockRefreshSnapshot = PushScoreSnapshot;
@@ -153,7 +159,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 float nextHit = 0f;
                 // 先让人走出出生点进场，再开始击杀波
                 float nextKill = firstKillDelaySec;
-                float nextTower = firstKillDelaySec + 25f;
+                float nextTower = towerFirstDelaySec;
                 float nextScorePush = 1.5f;
                 float nextBuff = buffFirstDelaySec;
                 float nextHeal = 1f;
@@ -176,7 +182,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
                         t = 0f;
                         nextHit = 0f;
                         nextKill = firstKillDelaySec;
-                        nextTower = firstKillDelaySec + 25f;
+                        nextTower = towerFirstDelaySec;
                         nextScorePush = 1.5f;
                         nextBuff = buffFirstDelaySec;
                         nextHeal = 1f;
@@ -202,7 +208,9 @@ namespace LetsPiu.UI.ScoreCardRuntime
 
                     if (t >= nextTower)
                     {
-                        TryStartTowerKill(MatchToken);
+                        // 红防御打蓝队、蓝防御打红队，各一次
+                        TryDefenseAttack(victimIsRed: false, MatchToken);
+                        TryDefenseAttack(victimIsRed: true, MatchToken);
                         nextTower = t + towerIntervalSec;
                     }
 
@@ -383,10 +391,11 @@ namespace LetsPiu.UI.ScoreCardRuntime
             KillThenReviveAsync(killer, victim, killerIsRed, ct).Forget();
         }
 
-        void TryStartTowerKill(CancellationToken ct)
+        /// <summary>
+        /// 一侧防御塔打对侧一人。victimIsRed=true → 蓝防御(104)打红；false → 红防御(103)打蓝。
+        /// </summary>
+        void TryDefenseAttack(bool victimIsRed, CancellationToken ct)
         {
-            // 优先打残血一方；约一半只发防御击中（SHOOT TARGET_LIGHT HIT），一半走致死+TOWER_KILL
-            bool victimIsRed = Random.value < 0.5f;
             var list = victimIsRed ? _red : _blue;
             int victim = PickWeightedAlive(list);
             if (victim <= 0)
@@ -394,7 +403,8 @@ namespace LetsPiu.UI.ScoreCardRuntime
 
             int lightTeam = victimIsRed ? 1 : 0;
             int shortCode = lightTeam == 0 ? 103 : 104;
-            if (Random.value < 0.5f)
+            // 约 1/4 致死，其余 HIT，方便常看开火动画
+            if (Random.value < 0.75f || !_busy.Add(victim))
             {
                 int hp = BloodOf(victim);
                 int next = Mathf.Max(1, hp - Random.Range(18, 36));
@@ -402,11 +412,12 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 Fire(ScoreCardMockMqtt.BuildEvent(
                     ScoreCardSubCode.Shoot,
                     BuildLightShoot("HIT", shortCode, lightTeam, victim, next)));
+                Debug.Log(
+                    $"[{LogTag}] defense HIT light={(lightTeam == 0 ? "红" : "蓝")} " +
+                    $"#{shortCode} victim={victim} → {(lightTeam == 0 ? "Cannon_Red" : "Cannon_Blue")}");
                 return;
             }
 
-            if (!_busy.Add(victim))
-                return;
             TowerKillThenReviveAsync(victim, ct).Forget();
         }
 
@@ -525,6 +536,9 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 Fire(ScoreCardMockMqtt.BuildEvent(
                     ScoreCardSubCode.TowerKill,
                     BuildTowerKill(shortCode, lightTeam, victimId)));
+                Debug.Log(
+                    $"[{LogTag}] defense KILL lightTeam={(lightTeam == 0 ? "红" : "蓝")} " +
+                    $"shortCode={shortCode} victim={victimId} → cannon={(lightTeam == 0 ? "Cannon_Red" : "Cannon_Blue")}");
                 PushScoreSnapshot();
                 await WaitHomeThenReviveAsync(victimId, ct);
             }

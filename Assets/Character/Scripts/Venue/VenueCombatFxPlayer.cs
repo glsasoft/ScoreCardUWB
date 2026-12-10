@@ -14,6 +14,8 @@ namespace LetsPiu.Character
         const string HostName = "VenueCombatFxPlayer_Host";
         const string CatalogResourcePath = "UwbCombatFxCatalog";
         const float FxLifetime = 2.5f;
+        const float CannonBulletFlightSec = 0.45f;
+        const float CannonMuzzleOutwardM = 1.2f;
 
         public static VenueCombatFxPlayer Current { get; private set; }
 
@@ -426,14 +428,16 @@ namespace LetsPiu.Character
             if (fresh)
             {
                 _cannonLastFire[dedupIdx] = Time.unscaledTime;
-                PlayAtCannon(cannonTeam,
+                // 短闪 + 炮弹都从真实场景炮口出，不再用 Mock 出生点坐标（会埋在底座/错位）
+                FireCannonAt(
+                    cannonTeam,
+                    victimId,
+                    blueCannon
+                        ? "Attack/Tower/VFX_UWB_2.5DView_Town_PowerUp_Shot_Blue"
+                        : "Attack/Tower/VFX_UWB_2.5DView_Town_PowerUp_Shot_Red",
                     blueCannon
                         ? "Attack/Tower/VFX_UWB_2.5DView_Town_Bullet_Blue"
                         : "Attack/Tower/VFX_UWB_2.5DView_Town_Bullet_Red");
-                FireCannonAt(cannonTeam, victimId,
-                    blueCannon
-                        ? "Attack/Tower/VFX_UWB_2.5DView_Town_PowerUp_Shot_Blue"
-                        : "Attack/Tower/VFX_UWB_2.5DView_Town_PowerUp_Shot_Red");
             }
 
             PlayAtPlayer(victimId,
@@ -450,28 +454,81 @@ namespace LetsPiu.Character
             ClearBuff(victimId);
         }
 
-        /// <summary>venueTeam 0=蓝炮 1=红炮。先转向受害者，转入过半再播 Fire + 炮口短闪。</summary>
-        void FireCannonAt(int venueTeam, int victimId, string shotFxPath)
+        /// <summary>
+        /// venueTeam 0=蓝炮 1=红炮。先转向受害者，转入过半再：炮口短闪 + 炮弹飞向目标。
+        /// Town_Bullet 预制体自身不位移（只有缩放/粒子），由代码从炮口 tween 到目标。
+        /// </summary>
+        void FireCannonAt(int venueTeam, int victimId, string shotFxPath, string bulletFxPath)
         {
             GameObject cannon = GameObject.Find(venueTeam == 0 ? "Cannon_Blue" : "Cannon_Red");
             Transform skin = cannon != null ? cannon.transform.Find("Cannon_Skin") : null;
             if (skin == null)
+            {
+                Debug.LogWarning($"[VenueCombatFx] 场景里找不到 {(venueTeam == 0 ? "Cannon_Blue" : "Cannon_Red")}/Cannon_Skin，跳过开火特效");
                 return;
+            }
+
             VenueCannonAim aim = skin.GetComponent<VenueCannonAim>();
             if (aim == null)
                 aim = skin.gameObject.AddComponent<VenueCannonAim>();
 
-            // 瞄准地图上被击中小人的当前位置
-            Vector3 target = skin.position + skin.forward * 10f;
+            Vector3 target = skin.position + aim.MuzzleForward * 20f;
             if (victimId > 0 && TryFindView(victimId, out VenuePlayerView victim))
-                target = victim.transform.position;
-            aim.Fire(target, () => SpawnFx(shotFxPath, aim.MuzzleWorld, null, null));
+                target = victim.transform.position + Vector3.up * 1.2f;
+
+            aim.Fire(target, () =>
+            {
+                Vector3 muzzle = aim.MuzzleWorldOutward(CannonMuzzleOutwardM);
+                Vector3 dir = target - muzzle;
+                Quaternion face = dir.sqrMagnitude > 0.01f
+                    ? Quaternion.LookRotation(dir.normalized, Vector3.up)
+                    : Quaternion.LookRotation(aim.MuzzleForward, Vector3.up);
+
+                // MF06 炮口短闪：贴炮口外、朝目标
+                SpawnFx(shotFxPath, muzzle, null, face);
+                // 炮弹：从炮口飞向目标（预制体动画不位移，代码补飞行）
+                PlayCannonBullet(bulletFxPath, muzzle, target, face);
+            });
         }
 
-        void PlayAtCannon(int venueTeam, string relativePath)
+        void PlayCannonBullet(string relativePath, Vector3 from, Vector3 to, Quaternion face)
         {
-            Vector3 world = ResolveCannonWorld(venueTeam);
-            SpawnFx(relativePath, world, null, null);
+            GameObject prefab = ResolvePrefab(relativePath);
+            if (prefab == null)
+                return;
+
+            GameObject go = Instantiate(prefab);
+            go.name = prefab.name + "_Play";
+            go.SetActive(true);
+            go.transform.position = from;
+            go.transform.rotation = face;
+            StartCoroutine(FlyCannonBullet(go, from, to, CannonBulletFlightSec));
+        }
+
+        System.Collections.IEnumerator FlyCannonBullet(GameObject go, Vector3 from, Vector3 to, float duration)
+        {
+            float t = 0f;
+            float life = Mathf.Max(duration, FxLifetime);
+            while (go != null && t < duration)
+            {
+                t += Time.deltaTime;
+                float u = Mathf.Clamp01(t / duration);
+                // 轻微抛线，避免贴地穿模
+                Vector3 p = Vector3.Lerp(from, to, u);
+                p.y += Mathf.Sin(u * Mathf.PI) * 1.5f;
+                go.transform.position = p;
+                Vector3 d = to - from;
+                if (d.sqrMagnitude > 0.01f)
+                    go.transform.rotation = Quaternion.LookRotation(d.normalized, Vector3.up);
+                yield return null;
+            }
+
+            if (go == null)
+                yield break;
+            if (duration < life)
+                yield return new WaitForSeconds(life - duration);
+            if (go != null)
+                Destroy(go);
         }
 
         Vector3 ResolveCannonWorld(int venueTeam)

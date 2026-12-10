@@ -510,7 +510,15 @@ namespace LetsPiu.UI.ScoreCardRuntime
             if (shoot.IsTargetLightHit)
             {
                 if (shoot.IsDefenseLightHit && victimId > 0)
-                    Emit(ScoreCardCombatCueType.TowerHit, 0, victimId, TeamOf(match, victimId));
+                {
+                    // PlayTowerShot 按「受害者队伍」反推对侧炮：优先用 light.teamType 推断受害者队，避免名册缺 teamType
+                    // light 0=红防御 → 打蓝(venue0)；light 1=蓝防御 → 打红(venue1)
+                    int victimVenue = TeamOf(match, victimId);
+                    if (shoot.light != null && shoot.light.teamType.HasValue)
+                        victimVenue = shoot.light.teamType.Value == 0 ? 0 : 1;
+                    Emit(ScoreCardCombatCueType.TowerHit, 0, victimId, victimVenue);
+                }
+
                 return;
             }
 
@@ -564,7 +572,10 @@ namespace LetsPiu.UI.ScoreCardRuntime
             SyncHudFromMatch(match);
 
             int victimId = tower.victim != null ? tower.victim.ResolvePlayerId() : 0;
-            Emit(ScoreCardCombatCueType.TowerKill, 0, victimId, TeamOf(match, victimId));
+            int victimVenue = TeamOf(match, victimId);
+            if (tower.light != null && tower.light.teamType.HasValue)
+                victimVenue = tower.light.teamType.Value == 0 ? 0 : 1;
+            Emit(ScoreCardCombatCueType.TowerKill, 0, victimId, victimVenue);
             PushKillFeed(cmd, () =>
             {
                 var victim = ScoreCardPlayerMergeUtil.FindPlayer(match, victimId);
