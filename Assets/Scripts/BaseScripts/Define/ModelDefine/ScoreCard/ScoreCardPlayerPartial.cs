@@ -57,6 +57,9 @@ namespace LetsPiu.Common.Network.Model.ScoreCard
         [JsonProperty("vestId")]
         public int? vestId;
 
+        [JsonProperty("uwbCode")]
+        public string uwbCode;
+
         [JsonProperty("level")]
         public int? level;
 
@@ -198,6 +201,7 @@ namespace LetsPiu.Common.Network.Model.ScoreCard
             if (initBullet.HasValue) target.initBullet = initBullet.Value;
             if (bulletProof != null) target.bulletProof = bulletProof;
             if (vestId.HasValue) target.vestId = vestId.Value;
+            if (!string.IsNullOrEmpty(uwbCode)) target.uwbCode = uwbCode;
             if (level.HasValue) target.level = level.Value;
             if (levelScore.HasValue) target.levelScore = levelScore.Value;
             if (rankScore.HasValue) target.rankScore = rankScore.Value;

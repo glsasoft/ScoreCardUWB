@@ -126,6 +126,7 @@ namespace LetsPiu.Common.Network.Model.ScoreCard
         public const string LastSeconds = "LAST_SECONDS";
         /// <summary>兼容旧协议；服务端已改为 <see cref="LastSeconds"/>。</summary>
         public const string Last30s = "LAST_30S";
+        public const string TargetLightState = "TARGET_LIGHT_STATE"; // 靶灯状态变化：按短编号更新 3D 靶灯作用与亮灭
         public const string RedBuffRefresh  = "RED_BUFF_REFRESH";   // 红 BUFF 刷新（NOTICE 语音）
         public const string BlueBuffRefresh = "BLUE_BUFF_REFRESH";  // 蓝 BUFF 刷新（NOTICE 语音）
         public const string RedBuffCaptured  = "RED_BUFF_CAPTURED";   // 红 BUFF 被夺取（NOTICE 语音）

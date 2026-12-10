@@ -16,12 +16,14 @@ namespace LetsPiu.Character.Uwb
             public int playerId;
             public int team;
             public string displayName;
+            /// <summary>true 表示由服务器玩家列表里的 uwbCode 绑定，false 为按出现顺序自动分配。</summary>
+            public bool fromServer;
         }
 
         public List<Binding> bindings = new List<Binding>();
         public int defaultMaxHp = 100;
 
-        readonly Dictionary<string, Binding> _byUid = new Dictionary<string, Binding>(64);
+        readonly Dictionary<string, Binding> _byUid = new Dictionary<string, Binding>(64, StringComparer.OrdinalIgnoreCase);
         int _nextAutoId = 1;
 
         public void Rebuild()
@@ -39,6 +41,39 @@ namespace LetsPiu.Character.Uwb
             }
 
             _nextAutoId = Math.Max(1, maxId + 1);
+        }
+
+        /// <summary>
+        /// 服务器玩家列表里马甲绑定的标签：uwbCode 即标签 uid（忽略大小写），playerId 为服务器玩家 id。
+        /// 同一 playerId 之前被别的标签占用（含自动编号）的绑定会被移除，避免两个标签对应同一个人。
+        /// </summary>
+        public void Bind(string uid, int playerId, int team, string displayName)
+        {
+            if (string.IsNullOrWhiteSpace(uid) || playerId <= 0)
+                return;
+            uid = uid.Trim();
+            for (int i = bindings.Count - 1; i >= 0; i--)
+            {
+                Binding other = bindings[i];
+                if (other.playerId != playerId || string.Equals(other.uid, uid, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                _byUid.Remove(other.uid);
+                bindings.RemoveAt(i);
+            }
+
+            if (!_byUid.TryGetValue(uid, out Binding b))
+            {
+                b = new Binding { uid = uid };
+                bindings.Add(b);
+                _byUid[uid] = b;
+            }
+
+            b.playerId = playerId;
+            b.team = team;
+            b.displayName = string.IsNullOrEmpty(displayName) ? uid : displayName;
+            b.fromServer = true;
+            if (playerId >= _nextAutoId)
+                _nextAutoId = playerId + 1;
         }
 
         static int MockTagNumber(string uid)

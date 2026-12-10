@@ -795,6 +795,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 sb.Append("\"id\":").Append(id).Append(',');
                 sb.Append("\"customerName\":\"P").Append(id).Append("\",");
                 sb.Append("\"vestId\":").Append(id).Append(',');
+                sb.Append("\"uwbCode\":\"").Append(MockUwbCode(id)).Append("\",");
                 sb.Append("\"killNum\":").Append(kills).Append(',');
                 sb.Append("\"hitNum\":0,");
                 sb.Append("\"beKillNum\":").Append(deaths).Append(',');
@@ -819,6 +820,9 @@ namespace LetsPiu.UI.ScoreCardRuntime
             }
         }
 
+        /// <summary>真服里 uwbCode 是马甲绑定的标签 uid；Mock 标签的 uid 固定为 MOCK000N。</summary>
+        public static string MockUwbCode(int id) => "MOCK" + id.ToString("D4");
+
         static string JoinTimeOf(int id)
         {
             return new DateTime(2026, 5, 20, 12, 0, 0).AddSeconds(id).ToString("yyyy-MM-dd HH:mm:ss");
@@ -835,7 +839,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 buff = ",\"buffList\":[\"" + (holdRed ? "RED_BUFF" : "BLUE_BUFF") + "\"]";
             return "{\"matchScore\":" + kills * 10 + ",\"killNum\":" + kills + ",\"assistNum\":0" +
                    ",\"name\":\"P" + id + "\",\"beKillNum\":" + StatOf(_deaths, id) +
-                   ",\"vestId\":" + id + ",\"id\":" + id + ",\"blood\":" + blood + buff + "}";
+                   ",\"vestId\":" + id + ",\"uwbCode\":\"" + MockUwbCode(id) + "\",\"id\":" + id + ",\"blood\":" + blood + buff + "}";
         }
 
         // NOTICE 里的玩家只带 name / vestId / id（见 ScoreCardBuffCapturedEventData 的注释）

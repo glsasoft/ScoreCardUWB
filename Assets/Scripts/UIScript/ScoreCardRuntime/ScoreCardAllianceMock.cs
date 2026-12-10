@@ -207,6 +207,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
             sb.Append("\"id\":").Append(id).Append(',');
             sb.Append("\"customerName\":\"P").Append(id).Append("\",");
             sb.Append("\"vestId\":").Append(id).Append(',');
+            sb.Append("\"uwbCode\":\"").Append(ScoreCardScoreModeMock.MockUwbCode(id)).Append("\",");
             sb.Append("\"killNum\":").Append(_kills[id]).Append(',');
             sb.Append("\"hitNum\":0,");
             sb.Append("\"beKillNum\":").Append(_deaths[id]).Append(',');

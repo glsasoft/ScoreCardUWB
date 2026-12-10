@@ -58,6 +58,10 @@ namespace LetsPiu.Character.Uwb
         [SerializeField] UwbCoordinateMapper mapper = new UwbCoordinateMapper();
         [SerializeField] UwbTagRegistry tagRegistry = new UwbTagRegistry();
 
+        public static UwbRuntime Current { get; private set; }
+
+        public UwbTagRegistry TagRegistry => tagRegistry;
+
         [Header("推送到 VenuePlayerSync")]
         [SerializeField] VenuePlayerSync sync;
         [SerializeField] bool usePushAll = false;
@@ -151,6 +155,7 @@ namespace LetsPiu.Character.Uwb
 
         void Awake()
         {
+            Current = this;
             if (sync == null)
                 sync = GetComponent<VenuePlayerSync>();
             if (string.IsNullOrEmpty(recordDirectory))
@@ -184,6 +189,12 @@ namespace LetsPiu.Character.Uwb
             }
 
             StartPipeline();
+        }
+
+        void OnDestroy()
+        {
+            if (Current == this)
+                Current = null;
         }
 
         void OnDisable()

@@ -6,17 +6,17 @@ using UnityEngine;
 namespace LetsPiu.Character
 {
     /// <summary>
-    /// 按当前地图的配置摆放 21 个固定编号靶灯，赛前和比赛中都显示。
-    /// 每个靶灯的作用和亮灭由服务器按编号下发（消息结构未定，接入口是 SetLight / SetLit / Flash / Break）；
+    /// 按当前地图的配置摆放 22 个固定编号靶灯，赛前和比赛中都显示。
+    /// 每个靶灯的作用和亮灭由服务器 TARGET_LIGHT_STATE 消息按短编号（shortCode）下发，
+    /// 短编号与固定编号的对应关系在配置里（设置页「靶灯」可改）。
     /// 收到下发之前按模式用 VenueTargetLightConfig.DefaultRole 的默认分配。作用为 None 的靶灯隐藏。
-    /// Mock 跑比赛时随机短闪、打碎再亮起。
+    /// Mock 通过 ScoreCardTargetLightMock 发同格式的 MQTT 消息，走和真服一样的处理流程。
     /// </summary>
     public class VenueTargetLights : MonoBehaviour
     {
         const string HostName = "VenueTargetLights_Host";
         const string CatalogResourcePath = "UwbCombatFxCatalog";
         const float LightScale = 2.5f;
-        const float MockRelightSeconds = 4f;
 
         public static VenueTargetLights Current { get; private set; }
 
@@ -25,13 +25,11 @@ namespace LetsPiu.Character
 
         readonly Dictionary<int, VenueTargetLight> m_Lights = new Dictionary<int, VenueTargetLight>();
         readonly List<VenueTargetLight> m_Visible = new List<VenueTargetLight>();
-        readonly List<KeyValuePair<VenueTargetLight, float>> m_MockRelight = new List<KeyValuePair<VenueTargetLight, float>>();
+        readonly Dictionary<int, int> m_LastBlood = new Dictionary<int, int>();
         UwbCombatFxCatalog m_Catalog;
         Transform m_Root;
         bool m_RangeMode;
         bool m_ServerRoles;
-        bool m_MockWasOn;
-        float m_MockTimer;
         int m_SelectedNo;
         bool m_ShowAll;
 
@@ -39,7 +37,7 @@ namespace LetsPiu.Character
 
         public static bool IsRangeMode => CurrentModeType == ScoreCardGameMode.SpeedShooting;
 
-        /// <summary>设置页调位置时把 21 个靶灯全部显示出来。</summary>
+        /// <summary>设置页调位置时把全部靶灯显示出来。</summary>
         public bool ShowAll
         {
             get => m_ShowAll;
@@ -124,10 +122,92 @@ namespace LetsPiu.Character
                 light.Break();
         }
 
+        /// <summary>本局已进入收尾：靶灯熄灭不再播破散特效。</summary>
+        public bool MatchEnding { get; set; }
+
+        /// <summary>按服务器短编号找固定编号；没有配置返回 0。</summary>
+        public int NoOfShortCode(int shortCode)
+        {
+            if (Layout == null)
+                return 0;
+            foreach (VenueTargetLightEntry e in Layout.lights)
+            {
+                if (VenueTargetLightConfig.ShortCodeOf(e) == shortCode)
+                    return e.no;
+            }
+            return 0;
+        }
+
+        /// <summary>
+        /// 处理服务器下发的靶灯状态：type/teamType 定作用，lightState 定亮灭，
+        /// 亮着时血量下降视为被击中短闪，BUFF/竞速靶由亮变灭视为被打碎。
+        /// </summary>
+        public void ApplyServerState(ScoreCardTargetLightStateEventData d)
+        {
+            if (d == null)
+                return;
+            int no = NoOfShortCode(d.shortCode);
+            if (no == 0 || !m_Lights.TryGetValue(no, out VenueTargetLight light))
+            {
+                Debug.LogWarning("[TargetLight] 短编号 " + d.shortCode + " 没有对应的固定编号，请在设置「靶灯」里配置");
+                return;
+            }
+
+            VenueTargetLightRole role = RoleOfServerType(d.type, d.teamType ?? 0);
+            if (role == VenueTargetLightRole.None)
+                return;
+
+            // 第一条服务器消息到达：丢掉默认分配，只显示服务器说用到的靶灯
+            if (!m_ServerRoles)
+            {
+                m_ServerRoles = true;
+                foreach (var kv in m_Lights)
+                    kv.Value.SetRole(VenueTargetLightRole.None);
+            }
+
+            bool wasLit = light.Lit && light.Role != VenueTargetLightRole.None;
+            light.SetRole(role);
+            bool lit = d.lightState != 0;
+            bool breakable = role == VenueTargetLightRole.BuffRed || role == VenueTargetLightRole.BuffBlue
+                             || role == VenueTargetLightRole.Range;
+            if (!lit && wasLit && breakable && !MatchEnding)
+            {
+                light.Break();
+            }
+            else
+            {
+                light.Lit = lit;
+                bool hit = d.blood.HasValue && m_LastBlood.TryGetValue(no, out int prev) && d.blood.Value < prev;
+                if (lit && (hit || d.lightState == 2 || d.lightState == 3))
+                    light.Flash();
+            }
+
+            if (d.blood.HasValue)
+                m_LastBlood[no] = d.blood.Value;
+            else
+                m_LastBlood.Remove(no);
+            ApplyVisibility();
+        }
+
+        static VenueTargetLightRole RoleOfServerType(int type, int teamType)
+        {
+            bool red = teamType == 0;
+            switch (type)
+            {
+                case 1: return red ? VenueTargetLightRole.ReviveRed : VenueTargetLightRole.ReviveBlue;
+                case 2: return red ? VenueTargetLightRole.DefenseRed : VenueTargetLightRole.DefenseBlue;
+                case 3: return VenueTargetLightRole.BuffRed;
+                case 4: return VenueTargetLightRole.BuffBlue;
+                case 5: return VenueTargetLightRole.Range;
+                default: return VenueTargetLightRole.None;
+            }
+        }
+
         /// <summary>新一局 / 换模式时丢掉上一局下发的作用，回到默认分配，等服务器重新下发。</summary>
         public void ResetRoles()
         {
             m_ServerRoles = false;
+            m_LastBlood.Clear();
             ApplyDefaultRoles();
         }
 
@@ -155,15 +235,13 @@ namespace LetsPiu.Character
                 m_RangeMode = IsRangeMode;
                 ResetRoles();
             }
-
-            TickMock();
         }
 
         void Rebuild(VenueTargetLightLayout layout)
         {
             Layout = layout;
             m_Lights.Clear();
-            m_MockRelight.Clear();
+            m_LastBlood.Clear();
             m_Root = new GameObject("TargetLights").transform;
             if (m_Catalog == null)
                 m_Catalog = Resources.Load<UwbCombatFxCatalog>(CatalogResourcePath);
@@ -210,51 +288,6 @@ namespace LetsPiu.Character
                 kv.Value.gameObject.SetActive(m_ShowAll || used);
                 if (used)
                     m_Visible.Add(kv.Value);
-            }
-        }
-
-        // 服务器消息还没有，Mock 跑比赛时随机演示短闪、打碎后重新亮起
-        void TickMock()
-        {
-            bool mockOn = ScoreCardBattleMockToggle.IsEnabled != null && ScoreCardBattleMockToggle.IsEnabled();
-            if (!mockOn || m_ServerRoles)
-            {
-                if (m_MockWasOn)
-                {
-                    m_MockWasOn = false;
-                    m_MockRelight.Clear();
-                    foreach (var kv in m_Lights)
-                        kv.Value.Lit = true;
-                }
-                return;
-            }
-            m_MockWasOn = true;
-
-            for (int i = m_MockRelight.Count - 1; i >= 0; i--)
-            {
-                if (Time.time < m_MockRelight[i].Value)
-                    continue;
-                if (m_MockRelight[i].Key != null)
-                    m_MockRelight[i].Key.Lit = true;
-                m_MockRelight.RemoveAt(i);
-            }
-
-            m_MockTimer -= Time.deltaTime;
-            if (m_MockTimer > 0f || m_Visible.Count == 0)
-                return;
-            m_MockTimer = Random.Range(1.5f, 3f);
-
-            VenueTargetLight light = m_Visible[Random.Range(0, m_Visible.Count)];
-            if (!light.Lit)
-                return;
-            if (Random.value < 0.6f)
-            {
-                light.Flash();
-            }
-            else
-            {
-                light.Break();
-                m_MockRelight.Add(new KeyValuePair<VenueTargetLight, float>(light, Time.time + MockRelightSeconds));
             }
         }
     }

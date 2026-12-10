@@ -171,6 +171,8 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 {
                     VenueCombatFxPlayer.Current?.ClearAllBuffs();
                     UwbLastKillRecorder.Clear();
+                    if (VenueTargetLights.Current != null)
+                        VenueTargetLights.Current.MatchEnding = false;
                 }
                 ApplyFullMatch(cmd, isRefresh);
                 // 竞速靶场的开始横幅跟每位玩家的 TURN_BEGIN 走
@@ -201,6 +203,8 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 || (isLateStage && m_ReturnRoutine == null && !UwbHudData.IsPreMatchWait))
             {
                 UwbHighlightHost.EnsureOnHud()?.ShowMatchEnd();
+                if (VenueTargetLights.Current != null)
+                    VenueTargetLights.Current.MatchEnding = true;
                 if (m_ReturnRoutine != null)
                 {
                     StopCoroutine(m_ReturnRoutine);
@@ -250,6 +254,12 @@ namespace LetsPiu.UI.ScoreCardRuntime
             if (string.Equals(sub, ScoreCardSubCode.FirstBlood, StringComparison.OrdinalIgnoreCase))
             {
                 ApplyFirstBlood(cmd);
+                return;
+            }
+
+            if (string.Equals(sub, ScoreCardSubCode.TargetLightState, StringComparison.OrdinalIgnoreCase))
+            {
+                VenueTargetLights.Current?.ApplyServerState(cmd.ToTargetLightStateEventData());
                 return;
             }
 
@@ -702,6 +712,8 @@ namespace LetsPiu.UI.ScoreCardRuntime
                     continue;
                 // ScoreCard teamType 0=红 → venue 1；其余默认蓝 venue 0
                 int venueTeam = string.Equals(p.teamType, "0", StringComparison.Ordinal) ? 1 : 0;
+                if (!string.IsNullOrWhiteSpace(p.uwbCode))
+                    LetsPiu.Character.Uwb.UwbRuntime.Current?.TagRegistry.Bind(p.uwbCode, p.id, venueTeam, p.customerName);
                 dst.Add(new VenueRosterEntry
                 {
                     id = p.id,

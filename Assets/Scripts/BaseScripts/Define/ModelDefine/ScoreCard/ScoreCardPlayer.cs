@@ -79,6 +79,9 @@ namespace LetsPiu.Common.Network.Model.ScoreCard
         /// <summary>马甲ID（装备编号）</summary>
         [JsonProperty("vestId")]        public int vestId;
 
+        /// <summary>马甲绑定的 UWB 标签 uid（16 位十六进制），UWB 比分牌据此把定位对应到玩家；未绑定为空。</summary>
+        [JsonProperty("uwbCode")]       public string uwbCode;
+
         /// <summary>玩家等级 LV（真实等级数字，服务端 level 字段；当前未下发、后续增加，未下发时为 0）</summary>
         [JsonProperty("level")]         public int level;
 

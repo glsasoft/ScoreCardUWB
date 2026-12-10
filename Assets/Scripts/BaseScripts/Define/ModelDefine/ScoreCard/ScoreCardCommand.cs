@@ -226,6 +226,17 @@ namespace LetsPiu.Common.Network.Model.ScoreCard
             return data.ToObject<ScoreCardBuffCapturedEventData>();
         }
 
+        /// <summary>将 <see cref="data"/> 解析为 TARGET_LIGHT_STATE 靶灯状态变化事件。</summary>
+        public ScoreCardTargetLightStateEventData ToTargetLightStateEventData()
+        {
+            if (data == null)
+            {
+                return null;
+            }
+
+            return data.ToObject<ScoreCardTargetLightStateEventData>();
+        }
+
         /// <summary>将 <see cref="data"/> 解析为 LEAD_CHANGE 领先变化事件。</summary>
         public ScoreCardLeadChangeEventData ToLeadChangeEventData()
         {

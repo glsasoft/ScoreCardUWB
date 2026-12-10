@@ -130,6 +130,7 @@ namespace LetsPiu.Character.Uwb
         VenueTargetLightLayout _tlEdit;
         int _tlSel;
         string _tlX = "";
+        string _tlShort = "";
         string _tlZ = "";
         string _tlStep = "0.5";
         bool IsSimTab => _editTab == SimTabIndex;
@@ -539,7 +540,7 @@ namespace LetsPiu.Character.Uwb
         void DrawTargetLightContent()
         {
             VenueTargetLights host = VenueTargetLights.Current;
-            GUILayout.Label("靶灯位置（21 个固定编号）", _title);
+            GUILayout.Label("靶灯位置与短编号映射（22 个固定编号）", _title);
             if (host == null || host.Layout == null)
             {
                 GUILayout.Label("进入场馆画面后才能调整靶灯。", _label);
@@ -557,7 +558,7 @@ namespace LetsPiu.Character.Uwb
             GUILayout.Label("地图：" + mapId + "　　" +
                             (VenueTargetLightConfig.HasSaved(mapId) ? "当前用的是本机保存的配置" : "当前用的是代码出厂默认（未保存）"),
                             _label);
-            GUILayout.Label("这里只调位置；每个靶灯的作用和亮灭由服务器按编号下发。调整期间 21 个靶灯都会显示，选中的靶灯在地图上闪烁。", _label);
+            GUILayout.Label("这里调位置，并设置每个固定编号对应的服务器短编号（默认 1→101 … 22→122，门店不同时改这里）。作用和亮灭由服务器按短编号下发。调整期间 22 个靶灯都会显示，选中的靶灯在地图上闪烁。", _label);
             GUILayout.Label("坐标是 3D 地图世界坐标：屏幕上往右 X 变小，往上 Z 变小。", _label);
 
             const int columns = 7;
@@ -567,7 +568,7 @@ namespace LetsPiu.Character.Uwb
                 for (int i = 0; i < names.Length; i++)
                 {
                     int no = _tlEdit.lights[i].no;
-                    names[i] = no + "号 " + VenueTargetLightConfig.RoleLabel(host.RoleOf(no));
+                    names[i] = no + "号(" + VenueTargetLightConfig.ShortCodeOf(_tlEdit.lights[i]) + ") " + VenueTargetLightConfig.RoleLabel(host.RoleOf(no));
                 }
                 int rows = (names.Length + columns - 1) / columns;
                 int sel = GUILayout.SelectionGrid(_tlSel, names, columns, _btn, GUILayout.Height(rows * 44f));
@@ -585,6 +586,15 @@ namespace LetsPiu.Character.Uwb
                 GUILayout.Label("选中：" + e.no + " 号", _title);
                 bool changed = false;
                 bool typed = false;
+
+                string ns = LabeledField("服务器短编号（shortCode）", _tlShort);
+                if (ns != _tlShort)
+                {
+                    _tlShort = ns;
+                    int parsed;
+                    e.shortCode = int.TryParse(_tlShort, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed) && parsed > 0 ? parsed : 0;
+                    host.ApplyLayout(_tlEdit.Clone());
+                }
 
                 string nx = LabeledField("X", _tlX);
                 string nz = LabeledField("Z", _tlZ);
@@ -643,6 +653,7 @@ namespace LetsPiu.Character.Uwb
             if (_tlEdit == null || _tlSel < 0 || _tlSel >= _tlEdit.lights.Count)
                 return;
             VenueTargetLightEntry e = _tlEdit.lights[_tlSel];
+            _tlShort = VenueTargetLightConfig.ShortCodeOf(e).ToString(CultureInfo.InvariantCulture);
             _tlX = e.x.ToString("0.##", CultureInfo.InvariantCulture);
             _tlZ = e.z.ToString("0.##", CultureInfo.InvariantCulture);
         }

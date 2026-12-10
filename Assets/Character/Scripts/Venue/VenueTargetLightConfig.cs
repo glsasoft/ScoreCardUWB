@@ -25,8 +25,10 @@ namespace LetsPiu.Character
     [Serializable]
     public class VenueTargetLightEntry
     {
-        /// <summary>靶灯编号（1 起），与服务器下发的编号一致。</summary>
+        /// <summary>靶灯固定编号（1～22），界面和设置里用。</summary>
         public int no;
+        /// <summary>服务器下发的靶灯短编号，不同门店可能不同；0 表示用默认 100 + 编号（1→101）。</summary>
+        public int shortCode;
         /// <summary>3D 地图世界坐标 X、Z（地面高度固定为 0）。</summary>
         public float x;
         public float z;
@@ -43,18 +45,24 @@ namespace LetsPiu.Character
         {
             var copy = new VenueTargetLightLayout { mapId = mapId };
             for (int i = 0; i < lights.Count; i++)
-                copy.lights.Add(new VenueTargetLightEntry { no = lights[i].no, x = lights[i].x, z = lights[i].z });
+                copy.lights.Add(new VenueTargetLightEntry { no = lights[i].no, shortCode = lights[i].shortCode, x = lights[i].x, z = lights[i].z });
             return copy;
         }
     }
 
     /// <summary>
-    /// 各地图 21 个固定靶灯的位置（门店开业前设好）。优先读本机保存的 persistentDataPath/target_lights_{地图}.json
+    /// 各地图 22 个固定靶灯的位置（门店开业前设好）。优先读本机保存的 persistentDataPath/target_lights_{地图}.json
     /// （设置页调好后保存，覆盖安装不丢）；没有就用代码里的出厂默认。以后可改为按门店 id 从 COS 下载同样格式的 JSON。
     /// </summary>
     public static class VenueTargetLightConfig
     {
-        public const int LightCount = 21;
+        public const int LightCount = 22;
+        public const int DefaultShortCodeBase = 100;
+
+        public static int ShortCodeOf(VenueTargetLightEntry e)
+        {
+            return e.shortCode > 0 ? e.shortCode : DefaultShortCodeBase + e.no;
+        }
 
         public static string CurrentMapId => SceneManager.GetActiveScene().name;
 
@@ -70,7 +78,11 @@ namespace LetsPiu.Character
 
         public static VenueTargetLightLayout Load(string mapId)
         {
-            return LoadSaved(mapId) ?? BuiltIn(mapId);
+            VenueTargetLightLayout layout = LoadSaved(mapId);
+            if (layout == null)
+                return BuiltIn(mapId);
+            PadMissing(layout);
+            return layout;
         }
 
         static VenueTargetLightLayout LoadSaved(string mapId)
@@ -91,6 +103,21 @@ namespace LetsPiu.Character
                 Debug.LogWarning("[TargetLight] 读取本机配置失败，改用出厂默认: " + e.Message);
                 return null;
             }
+        }
+
+        // 旧版本保存的配置只有 21 个，补齐到 LightCount 个，缺的用出厂默认位置
+        static void PadMissing(VenueTargetLightLayout layout)
+        {
+            VenueTargetLightLayout builtIn = null;
+            for (int no = 1; no <= LightCount; no++)
+            {
+                if (layout.lights.Exists(e => e.no == no))
+                    continue;
+                if (builtIn == null)
+                    builtIn = BuiltIn(layout.mapId);
+                layout.lights.Add(builtIn.lights.Find(e => e.no == no));
+            }
+            layout.lights.Sort((a, b) => a.no.CompareTo(b.no));
         }
 
         public static bool Save(VenueTargetLightLayout layout)
@@ -129,7 +156,7 @@ namespace LetsPiu.Character
                 { 19f, 14f }, { -15f, -15f }, { 17f, 6f }, { -13f, -7f }, { 9f, -7f }, { -7f, 8f },
                 { -12f, 4f }, { -4f, -6f }, { 4f, 6f }, { 12f, -2f }, { -8f, 12f },
                 { 2f, -12f }, { 14f, 8f }, { -14f, -4f }, { 6f, 14f }, { -2f, 10f },
-                { 8f, 2f }, { -10f, -12f }, { 16f, -8f }, { 0f, -4f }, { 10f, 10f },
+                { 8f, 2f }, { -10f, -12f }, { 16f, -8f }, { 0f, -4f }, { 10f, 10f }, { -6f, -2f },
             };
             var layout = new VenueTargetLightLayout { mapId = mapId };
             for (int i = 0; i < xz.GetLength(0); i++)
@@ -144,7 +171,7 @@ namespace LetsPiu.Character
         public static VenueTargetLightRole DefaultRole(int no, bool rangeMode)
         {
             if (rangeMode)
-                return no >= 7 && no <= LightCount ? VenueTargetLightRole.Range : VenueTargetLightRole.None;
+                return no >= 7 && no <= 21 ? VenueTargetLightRole.Range : VenueTargetLightRole.None;
             switch (no)
             {
                 case 1: return VenueTargetLightRole.ReviveRed;

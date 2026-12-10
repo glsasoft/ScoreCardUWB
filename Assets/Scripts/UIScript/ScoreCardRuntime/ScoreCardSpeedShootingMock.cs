@@ -222,6 +222,9 @@ namespace LetsPiu.UI.ScoreCardRuntime
             {
                 if (!(token is JObject player))
                     continue;
+                // 真服玩家带马甲绑定的标签 uid；Mock 标签 uid 固定为 MOCK000N，N 即映射后的玩家 id
+                if (int.TryParse(player.Value<string>("id"), out int mockId) && mockId > 0)
+                    player["uwbCode"] = ScoreCardScoreModeMock.MockUwbCode(mockId);
                 if (player["beginTime"] == null && player["elapsedMs"] == null)
                     continue;
                 long elapsed = 0;
