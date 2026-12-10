@@ -1180,6 +1180,30 @@ namespace LetsPiu.UI
             }
         }
 
+        /// <summary>在该玩家的底栏卡片上播连杀加分特效；找不到可见卡片返回 false。</summary>
+        public bool TryPlayCardExtraScore(int playerId, int comboCount, int extraScore)
+        {
+            if (playerId <= 0)
+                return false;
+            return PlayExtraScoreOn(redCards, playerId, comboCount, extraScore)
+                || PlayExtraScoreOn(blueCards, playerId, comboCount, extraScore);
+        }
+
+        static bool PlayExtraScoreOn(UwbPlayerCardItem[] cards, int playerId, int comboCount, int extraScore)
+        {
+            if (cards == null)
+                return false;
+            for (int i = 0; i < cards.Length; i++)
+            {
+                UwbPlayerCardItem c = cards[i];
+                if (c == null || !c.gameObject.activeInHierarchy || c.PlayerNumber != playerId)
+                    continue;
+                c.PlayComboEffects(comboCount, extraScore);
+                return true;
+            }
+            return false;
+        }
+
         /// <summary>标牌旁飘「获得增伤／回复」；找不到标牌返回 false。</summary>
         public bool TryShowBuffGainTip(int playerId, bool isRed)
         {

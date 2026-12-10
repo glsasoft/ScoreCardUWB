@@ -41,7 +41,7 @@
 3. 「特效表 BUFF 已接」——只对了一半。取得 BUFF 的瞬间会播一次 Redbuff/Bluebuff 预制体（2.5 秒后销毁），策划要求的是「持续到死亡 + 姓名旁 ICON」，目前都没有。
 4. 「`VFX_UWB_2.5DView_BUFF_Heling` 回血特效已接」——当时代码里有 `NotifyHp` 对比血量回升的逻辑，但 `ScoreCardMatchRuntime` 所有路径都传 `playHpFx:false`，从未触发。2026-11-27 起 REFRESH_DATA 路径已打开（见 P20）。
 5. 「积分模式 Mock 已接 BUFF/回血」——不准确。`ScoreCardScoreModeMock` 会发 S4/REFRESH_DATA、SHOOT(HIT/KILL)、MULTI_KILL、TOWER_KILL、PLAYER_REVIVE，但不发 RED/BLUE_BUFF_CAPTURED、FIRST_BLOOD，也没有回血。
-6. 「P26–27 击杀流/高光 协议有，单屏 UI 未做」——结论没错，但还要补一条：MULTI_KILL/FIRST_BLOOD 会发出 MultiKill cue，`VenueCombatFxPlayer.HandleCue` 没有对应分支，所以现在既没有 UI 也没有特效。
+6. 「P26–27 击杀流/高光 协议有，单屏 UI 未做」——结论没错。
 7. 上一版只覆盖了 P10–P39 中和特效相关的部分，漏掉了全屏阶段（P2–P9）、双榜（P3–P6）、人物动作（P17）、地图机制（P23–P25）、音效（P37）、最后击杀回顾（P29–P32）、异常恢复（P33）。本版补全。
 
 ---
@@ -391,7 +391,7 @@
 **立刻可做（不依赖后端/美术）**
 
 1. **Play 验收本轮大炮改动**：平时 Idle；Mock 防御 HIT/KILL 时先转向再开火；红蓝炮别反。
-2. **（可选）底栏卡片连杀/加分特效**：第十节 8 唯一未做的高光边角；不接也不影响主链路。
+2. ~~底栏卡片连杀/加分特效~~：代码已移植（2026-12-10），待 Play 看尺寸/位置（见第十节 8）。
 3. **Mock/设置页回归**：固定人数荣耀积分红蓝均分（联盟切回已修）；各模式顶栏切换抽查。
 
 **等外部输入（客户端暂无可写代码）**
@@ -490,7 +490,7 @@
 | 2026-12-10 | 观感确认：弹道、受击短闪、开场倒数与 AU01、AU01–AU08 候选音效运行后无问题；回顾选人定案为整场最后击杀，否则最后射击，否则不播 |
 | 2026-12-10 | 清理文档里已过时的「缺/未做/待确认」：总体进度、P2、P7、P8–P9、P18、P20、P21、P26–P29、P33–P37、第五～七节、第九节 9.3/9.4/9.6、第十节总览与第 1/3/4/7/8/10/12/13 条按实际状态改写 |
 | 2026-12-10 | UWB 状态机定案（等待开赛 / 战斗中两态；S5～S8 在战斗中都按比赛结束收尾回等待页；启动先显示默认荣耀积分等待页），`phase`/`startAt` 等字段对 UWB 作废；核对 `armor`/`buffList` 协议里已有，SCU 在用 |
-| 2026-12-09 | 第十节第 9 条短音效：`UwbSfxPlayer` + `Resources/UwbSfx/AU01–AU08`，按试听确认资源接入开场/战斗/回顾；AU01 整段 Radio 暂未按秒裁切 |
+| 2026-12-09 | 第十节第 9 条短音效：`UwbSfxPlayer` + `Resources/UwbSfx/AU01–AU08`，按试听确认资源接入开场/战斗/回顾；AU01 整段 Radio 与倒数特效衔接验收通过（2026-12-10），无需按秒裁切 |
 | 2026-12-09 | 实现第十节第 10 条最后击杀回顾（代码运镜）并在 Mock 中验证：选人按「最后击杀 → 最后射击 → 不播」，设置页 Mock 页新增触发按钮；标题条暂缺设计图 |
 | 2026-12-08 | 开赛运镜（P8–P9 / 第十节 13）：去掉赛前俯视→斜视过渡；离开赛前改为俯视 0.5s 接到 `Cam_red`，再 `Cam_blue`、`Cam_mid`（美术原时长 3/5/3），段间 0.5s 位姿插值，最后落到比赛斜视；`UwbOpeningCamera` + `Resources/UwbOpeningCameraConfig`；倒数数字 UI 等美术后续特效再对接；开赛音效候选定为 SCU `Package_Offline/Audio/Radio.mp3`（倒计时音），等倒数美术资源后再接 AU01/AU02 |
 | 2026-12-08 | 底栏卡片（策划案/本文档原本只定义红蓝 10/20/40 人，未描述联盟与竞速靶场）：竞速靶场、联盟对战不再分红蓝左右，全员一整排居中（档位仍按人数 10/20/40，超一行容量多行）。竞速靶场按出场序号排，卡片战绩行换成状态：等待上场 / 挑战中（放大高亮）/ 成绩秒数 / 失败原因 / 已弃权；联盟按 teamType（红蓝绿紫黄）排序，卡片底部加队伍色条。竞速靶场 Mock 实测通过；新增联盟对战 Mock（5 队×8 人=40 人，`ScoreCardAllianceMock`，modeType 8），实测 40 人档两行 20 列，卡片去掉红蓝描边、改用队伍色条。赛前底部图例拆成 4 段按存在项重新居中（无复活模式去掉「复活点」，联盟无图例）。联盟 3D 小人队色与红蓝一致，只改赛前边缘光（`VenuePlayerView.SetColorOverride` → 赛前 `_PerCharEffectRimColor`，不改衣服颜色；颜色表 `AllianceTeamUtil.TeamColor`，与底栏色条共用）；策划案没有联盟 3D 配色描述，离开联盟后自动清除。另：竞速顶栏显示当前挑战/等待玩家，竞速赛前隐藏 BUFF 与图例，无复活模式（生化、竞速）隐藏复活区色块，规则与 ScoreCardUnity 一致 |
@@ -742,7 +742,7 @@
 | 5 | P23 地图复活点 | 复活溶解特效去掉玩家脚下的，改放红/蓝复活区地板 | `[完成]`（2026-12-08，复活区坐标已按地图角落量取）；区域、区域常驻/封锁状态待输入 |
 | 6 | P24 BUFF 靶灯 | 22 个固定编号靶灯、设置页调位、`TARGET_LIGHT_STATE`、结构条/F 线/打碎/呼吸 | `[已完成·客户端]`；各门店坐标待现场标定 |
 | 7 | P26 击杀消息条 | 不出 PSD，直接复制 SCU | `[完成]`（2026-12-08）；条数、时长做成可配参数暂不做 |
-| 8 | P27 各模式顶栏 + 首杀/连杀高光 | 各模式顶栏见第 12 条；首杀/连杀高光、开始/最后 30 秒/结束横幅、竞速靶场连击提示、BUFF 夺取横幅与标牌飘字已完成 | `[完成]`（卡片连杀特效未做；银色底特效决定不做） |
+| 8 | P27 各模式顶栏 + 首杀/连杀高光 | 各模式顶栏见第 12 条；首杀/连杀高光、开始/最后 30 秒/结束横幅、竞速靶场连击提示、BUFF 夺取横幅与标牌飘字已完成 | `[完成]`（卡片连杀加分特效代码已接，待 Play 验收尺寸；银色底特效决定不做） |
 | 9 | P28 声音 | 按策划实现短音效播放器（优先级、并发限制） | `[完成]`（2026-12-10 试听确认）`UwbSfxPlayer` + `Resources/UwbSfx/AU01–AU08` |
 | 10 | P29–P31 最后击杀回顾 | 三分镜由代码运镜，不等美术出镜头 | `[已做·Mock已验证]` 标题条暂缺设计图；击杀前后 1 秒轨迹封存已做（2026-12-10） |
 | 11 | P32 离场引导 | PSD 无此页；当前版本不做双榜，直接回待开始页 | `[完成]`（2026-12-08） |
@@ -764,7 +764,7 @@
 
 | 编号 | 音效 | 触发 | 第一版推荐完整路径 |
 |------|------|------|-------------------|
-| AU01 | 开赛倒数节拍 | 5 秒开场每个整数秒一次，最多 5 次 | `/Users/leizhan/Documents/GitHub/ScoreCardUnity/Assets/Package_Offline/Audio/Radio.mp3`（整轨倒计时；等倒数美术后再定是否裁切）`[已接入]`（2026-12-09，按开赛时刻对齐，见 P8–P9） |
+| AU01 | 开赛倒数节拍 | 5 秒开场每个整数秒一次，最多 5 次 | `/Users/leizhan/Documents/GitHub/ScoreCardUnity/Assets/Package_Offline/Audio/Radio.mp3`（整轨倒计时；已与倒数特效完美衔接，无需裁切）`[完成]`（2026-12-09，按开赛时刻对齐，见 P8–P9） |
 | AU02 | 开赛落点音 | 开赛时刻、镜头接入全场，每局一次 | `/Users/leizhan/Documents/GitHub/ScoreCardUnity/Assets/Package_Offline/Audio/Game/S5-1-大门开启.wav` |
 | AU03 | 射击短音 | CF01 开始时 | `/Users/leizhan/Documents/GitHub/ScoreCardUnity/Assets/Package_Offline/Audio/S4/battle_gun_shoot1.mp3`（交替：`.../battle_gun_shoot2.mp3`） |
 | AU04 | 命中短音 | 有效命中反馈出现时 | `/Users/leizhan/Documents/GitHub/piu_New_Android/Assets/Package_Offline/Audio/se_bullet_bodyshoot_1.wav`（交替：`.../se_bullet_bodyshoot_2.wav`） |
@@ -999,13 +999,11 @@
 | 首杀 / 连杀大号数字特效 | `ScoreCardCommon/ScoreCardKillstreakVfxPlayer.cs` + `KillstreakNameLabel.cs`；预制体 `Assets/GLSAQuadView/Icons/Prefabs/VFX_Icon_Killnumber_01`（首杀）、`_02~_11`（2 连杀起） | 一次只播一条，播放中新事件丢弃；占用最长 8 秒；头像写进材质 `_MT`/`_MainTex` |
 | 银色底特效、卡片连杀 / 加分特效 | `Prefabs/Speed/VFX_SpeedShooting_Combo_Silver.prefab`、`VFX_FightingScreen_Combo_Red/Blue.prefab` | 卡片特效要对接 UWB 的 `UwbPlayerCardItem` |
 
-**移植时要处理的三处阻碍（均已处理：`EffectPoolMgr` 思路已复制；触发源改为只认 EVENT；高光改走 UI，见下方完成情况）**
+**移植时要处理的两处阻碍（均已处理：`EffectPoolMgr` 思路已复制；触发源改为只认 EVENT；高光改走 UI，见下方完成情况）**
 
 1. UWB 没有 `EffectPoolMgr`（`SCU:Assets/Effect/Scripts/EffectPoolMgr.cs`），连杀特效播放器离不开它，要一起复制。
 2. SCU 的连杀/首杀大号特效由 NOTICE 驱动（在语音 `onStart` 回调里播），UWB 丢弃 NOTICE。和第 1 条一起做：NOTICE 进播报，播报开始时回调播特效；或改为 EVENT 触发。二选一，建议跟 SCU 一致走 NOTICE。
-3. UWB 把首杀转成 `MultiKill` cue，但 `VenueCombatFxPlayer.HandleCue` 没有 `MultiKill` 分支，现在首杀什么都不显示。高光改走 UI 后，这个 cue 可以只留给 3D（或删掉）。
-
-**完成情况（2026-12-08；BUFF 夺取与最后击杀标题 2026-12-10 补完）** `[完成]`（银色底特效、卡片连杀/加分特效除外）
+**完成情况（2026-12-08；BUFF 夺取与最后击杀标题 2026-12-10 补完）** `[完成]`（银色底特效除外；卡片连杀加分特效代码已接，待 Play 验收）
 
 - **首杀横幅**：`UwbHighlightHost` + `ScoreCardFightFirstKillBanner`，首杀 2.5 秒、其他 2 秒，淡入 0.4、淡出 0.5；位置在顶栏下方，缩放按 UWB 画布比例再取 50%。
 - **首杀 / N 连杀大号特效**：复制 `EffectPoolMgr` 思路的池化播放、`KillstreakNameLabel`、`VFX_Icon_Killnumber_01~11`；一次只播一条、占用最长 8 秒；头像写入材质 `_MT`/`_MainTex`；特效世界缩放取 SCU 的 50%。
@@ -1014,7 +1012,8 @@
 - **竞速靶场连击提示**：「X 获得了 COMBO N」提示条（`VFX_FightingScreen_Combo_Blue` 动画，渐显 0.3 秒、停留 1.5 秒、消失 1 秒）。
 - **BUFF 夺取横幅**（2026-12-10）：沿用 SCU 独立 `BuffCaptured` 表现（`ScoreCardFightBuffCapturedBanner`）：头像+装备号+`red_buff`/`blue_buff` 图，2.5 秒；图资源拷入 `Resources/UwbHighlight/`。另在夺取者头顶标牌旁飘「获得增伤/回复」约 1.2 秒。
 - **最后击杀标题条**（2026-12-10）：回顾开始时同款横幅显示「最后击杀 A 击杀 B」（无头像，样式对齐「游戏开始」），约 3 秒；`HideHud` 保留 HighlightHost，标题可见。
-- **不做的**：银色底特效 `VFX_SpeedShooting_Combo_Silver` 在 SCU 里垫在中央玩家卡片后面，UWB 没有中央卡片，移植后一条不透明宽带会遮住 3D 场地，2026-12-08 试过后撤销，不做。卡片连杀/加分特效仍未做。
+- **不做的**：银色底特效 `VFX_SpeedShooting_Combo_Silver` 在 SCU 里垫在中央玩家卡片后面，UWB 没有中央卡片，移植后一条不透明宽带会遮住 3D 场地，2026-12-08 试过后撤销，不做。
+- **卡片连杀加分特效**（2026-12-10，代码完成，待 Play 验收尺寸）：沿用 SCU `PlayExtraScoreVfx`，`MULTI_KILL` 带 `extraScore>0` 时在该玩家底栏卡片上播 `VFX_FightingScreen_Combo_Blue`（1~4 连杀）/`Red`（5 连杀起），数字写入 `Canvas/Numerical` 与 `Canvas_Eff/Numerical`，`Combo_Enter` 后停留 1.5 秒再 `Combo_End`，播完销毁。尺寸不用 SCU 固定缩放，以 `Numerical` 文字块宽度（200）为基准按卡片当前宽度自动缩放（10/20/40 人档、联盟、靶场通用），粒子与文字同在缩放链下保持美术比例；位置在卡片中心上移 0.35 倍卡片高。预制体配在 `UwbHighlightConfig.cardExtraScoreBlue/Red`，入口 `UwbGameHudPanel.TryPlayCardExtraScore`，触发点在 `ScoreCardMatchRuntime.ApplyMultiKill` 的击杀流回调。可调常量：`UwbPlayerCardItem.ExtraScoreFitWidth`、`ExtraScoreLiftRatio`。文字块宽度现取卡片宽 0.6 倍并右移 0.2 倍卡片宽（`ExtraScoreFitWidth`、`ExtraScoreShiftRightRatio`）。**连杀流光**（2026-12-10 已移植，待 Play 验收观感）：SCU `PlayKillstreakVfx` 的卡片流光，预制体 `Prefabs/Points/New/VFX_FightingScreen_Combo_Bule_20v20` / `Red_20v20`（含依赖材质贴图一并拷入），每次 `MULTI_KILL` 与 Combo N 数字同时播，5 连杀起用红色，停留 2 秒后停发射再等 0.5 秒销毁。预制体按 SCU 20v20 卡片（531×198）制作，Glow/OutLine 宽高即卡片尺寸，所以运行时按当前卡片宽高分别拉伸（`UwbPlayerCardItem.PlayStreak`），10/20/40 人档、联盟、靶场共用同一个预制体。入口 `UwbPlayerCardItem.PlayComboEffects`，预制体配在 `UwbHighlightConfig.cardStreakBlue/Red`。流光不依赖 `extraScore`，每次连杀都播；Combo N 数字仍要 `extraScore>0`。注意：之前误记为「SCU `PlayKillstreakVfx` 已有全屏版」，全屏大号数字是另一个特效，二者不是一回事。
 
 **策划约束**：高光叠在比分条下方，空闲全透明，不压缩地图；「本屏高光只配短音效，省去语音播报」，已按此决定，见第 1、9 条。
 
@@ -1027,7 +1026,8 @@
 - 资源目录：`Assets/Resources/UwbSfx/`（由 `Docs/音效AU01_AU08` 拷入）。
 - 触发：开场运镜开始 → AU01；运镜结束落比赛机位 → AU02；射击/击杀 → AU03+AU04；炮杀 → AU04；首杀/连杀 cue → AU05；BUFF → AU06；复活 → AU07；最后击杀回顾开火/命中/收尾 → AU03/AU04/AU08。
 - 规则已接：优先级打断、命中间隔 0.1s、命中最多 4 路并发、战斗音效仅 Fighting（回顾期间例外）、AU03/AU04 交替两套 clip。
-- 暂未做细：同事件「高光抑制命中音」（缺 eventId，首杀仍先到 SHOOT 再 FIRST_BLOOD）；AU01 暂整段播 `Radio`，未按秒裁节拍。
+- 暂未做细：同事件「高光抑制命中音」（缺 eventId，首杀仍先到 SHOOT 再 FIRST_BLOOD）。
+- AU01 `[完成]`（2026-12-10 验收）：整段 `Radio` 与倒数数字特效已完美衔接，不再裁切节拍。
 
 **规则（均来自策划）**
 

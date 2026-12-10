@@ -81,6 +81,199 @@ namespace LetsPiu.UI
 
         public RectTransform Rect => (RectTransform)transform;
 
+        public int PlayerNumber => m_Number;
+
+        const int ExtraScoreBlueMaxCombo = 4;
+        const float ExtraScoreHoldSeconds = 1.5f;
+        const float ExtraScoreEndSeconds = 0.95f;
+        const int ExtraScoreOrderOffset = 60;
+        // 特效「COMBO 数字」文字块宽度占卡片宽度的比例
+        const float ExtraScoreFitWidth = 0.6f;
+        // 特效中心相对卡片中心上移的卡片高度比例
+        const float ExtraScoreLiftRatio = 0.35f;
+        // 特效中心相对卡片中心右移的卡片宽度比例
+        const float ExtraScoreShiftRightRatio = 0.2f;
+
+        GameObject m_ExtraScoreVfx;
+        Coroutine m_ExtraScoreRoutine;
+
+        // 流光预制体按 SCU 20v20 卡片（531×198）制作，宽高按当前卡片尺寸拉伸
+        const float StreakAuthoredWidth = 531f;
+        const float StreakAuthoredHeight = 198f;
+        const int StreakOrderOffset = 20;
+        const float StreakHoldSeconds = 2f;
+        const float StreakFadeSeconds = 0.5f;
+
+        GameObject m_StreakVfx;
+        Coroutine m_StreakRoutine;
+
+        /// <summary>连杀特效：卡片流光（每次连杀都播）加 Combo N 数字（extraScore 大于 0 才播）。</summary>
+        public void PlayComboEffects(int comboCount, int extraScore)
+        {
+            if (comboCount <= 0 || !isActiveAndEnabled)
+                return;
+            PlayStreak(comboCount);
+            PlayExtraScore(comboCount, extraScore);
+        }
+
+        void PlayStreak(int comboCount)
+        {
+            UwbHighlightConfig config = UwbHighlightConfig.Load();
+            GameObject prefab = config == null
+                ? null
+                : (comboCount > ExtraScoreBlueMaxCombo ? config.cardStreakRed : config.cardStreakBlue);
+            if (prefab == null)
+                return;
+
+            StopStreak();
+
+            GameObject go = Instantiate(prefab, transform, false);
+            m_StreakVfx = go;
+            foreach (Transform child in go.GetComponentsInChildren<Transform>(true))
+                child.gameObject.layer = gameObject.layer;
+
+            UnityEngine.Rect card = Rect.rect;
+            float sx = card.width > 1f ? card.width / StreakAuthoredWidth : 1f;
+            float sy = card.height > 1f ? card.height / StreakAuthoredHeight : 1f;
+            Transform t = go.transform;
+            t.localRotation = Quaternion.identity;
+            t.localScale = new Vector3(sx, sy, Mathf.Min(sx, sy));
+            t.localPosition = new Vector3(card.center.x, card.center.y, 0f);
+
+            ApplyVfxOrder(go, StreakOrderOffset);
+            go.SetActive(true);
+            m_StreakRoutine = StartCoroutine(RunStreak(go));
+        }
+
+        System.Collections.IEnumerator RunStreak(GameObject go)
+        {
+            yield return new WaitForSecondsRealtime(StreakHoldSeconds);
+            foreach (ParticleSystem ps in go.GetComponentsInChildren<ParticleSystem>(true))
+                ps.Stop(false, ParticleSystemStopBehavior.StopEmitting);
+            yield return new WaitForSecondsRealtime(StreakFadeSeconds);
+            m_StreakRoutine = null;
+            StopStreak();
+        }
+
+        void StopStreak()
+        {
+            if (m_StreakRoutine != null)
+            {
+                StopCoroutine(m_StreakRoutine);
+                m_StreakRoutine = null;
+            }
+
+            if (m_StreakVfx != null)
+            {
+                Destroy(m_StreakVfx);
+                m_StreakVfx = null;
+            }
+        }
+
+        /// <summary>连杀加分特效：按本卡片当前尺寸缩放，先播进入动画，停留后播淡出动画再销毁。extraScore 小于等于 0 不播。</summary>
+        void PlayExtraScore(int comboCount, int extraScore)
+        {
+            if (comboCount <= 0 || extraScore <= 0 || !isActiveAndEnabled)
+                return;
+
+            UwbHighlightConfig config = UwbHighlightConfig.Load();
+            GameObject prefab = config == null
+                ? null
+                : (comboCount > ExtraScoreBlueMaxCombo ? config.cardExtraScoreRed : config.cardExtraScoreBlue);
+            if (prefab == null)
+                return;
+
+            StopExtraScore();
+
+            GameObject go = Instantiate(prefab, transform, false);
+            m_ExtraScoreVfx = go;
+            Transform t = go.transform;
+            t.localRotation = Quaternion.identity;
+            // 预制体在 Default 层，UI 相机不渲染，要跟卡片同层
+            foreach (Transform child in go.GetComponentsInChildren<Transform>(true))
+                child.gameObject.layer = gameObject.layer;
+
+            string number = extraScore.ToString();
+            SetVfxNumber(t, "Canvas/Numerical", number);
+            SetVfxNumber(t, "Canvas_Eff/Numerical", number);
+
+            // 以文字块宽度为基准按卡片宽度缩放；粒子与文字同在一个缩放链下，比例保持美术原设计
+            var numerical = t.Find("Canvas/Numerical") as RectTransform;
+            float refWidth = numerical != null ? numerical.rect.width : 200f;
+            UnityEngine.Rect card = Rect.rect;
+            float fit = card.width > 1f ? card.width * ExtraScoreFitWidth / refWidth : t.localScale.x;
+            t.localScale = Vector3.one * fit;
+            t.localPosition = new Vector3(card.center.x + card.width * ExtraScoreShiftRightRatio, card.center.y + card.height * ExtraScoreLiftRatio, 0f);
+
+            ApplyVfxOrder(go, ExtraScoreOrderOffset);
+            go.SetActive(true);
+            PlayVfxState(go, "Combo_Enter");
+            m_ExtraScoreRoutine = StartCoroutine(RunExtraScore(go));
+        }
+
+        System.Collections.IEnumerator RunExtraScore(GameObject go)
+        {
+            yield return new WaitForSecondsRealtime(ExtraScoreHoldSeconds);
+            PlayVfxState(go, "Combo_End");
+            yield return new WaitForSecondsRealtime(ExtraScoreEndSeconds);
+            m_ExtraScoreRoutine = null;
+            StopExtraScore();
+        }
+
+        void StopExtraScore()
+        {
+            if (m_ExtraScoreRoutine != null)
+            {
+                StopCoroutine(m_ExtraScoreRoutine);
+                m_ExtraScoreRoutine = null;
+            }
+
+            if (m_ExtraScoreVfx != null)
+            {
+                Destroy(m_ExtraScoreVfx);
+                m_ExtraScoreVfx = null;
+            }
+        }
+
+        void OnDisable()
+        {
+            StopExtraScore();
+            StopStreak();
+        }
+
+        static void SetVfxNumber(Transform root, string path, string number)
+        {
+            var text = root.Find(path)?.GetComponent<TMP_Text>();
+            if (text != null)
+                text.text = number;
+        }
+
+        static void PlayVfxState(GameObject go, string state)
+        {
+            var animator = go.GetComponent<Animator>();
+            if (animator == null || !animator.isActiveAndEnabled)
+                return;
+            animator.Play(state, 0, 0f);
+            animator.Update(0f);
+        }
+
+        // 特效预制体里粒子的 sortingOrder 很小，会被面板 Canvas 压住，按 HUD 层级整体抬高
+        void ApplyVfxOrder(GameObject go, int orderOffset)
+        {
+            // HUD 面板 Canvas 自己 overrideSorting（例如 100），rootCanvas 是上层的 0，必须取祖先里最高的
+            int hudOrder = 0;
+            foreach (Canvas c in GetComponentsInParent<Canvas>(true))
+                hudOrder = Mathf.Max(hudOrder, c.sortingOrder);
+            int baseOrder = hudOrder + orderOffset;
+            foreach (Renderer r in go.GetComponentsInChildren<Renderer>(true))
+                r.sortingOrder += baseOrder;
+            foreach (Canvas c in go.GetComponentsInChildren<Canvas>(true))
+            {
+                c.overrideSorting = true;
+                c.sortingOrder += baseOrder;
+            }
+        }
+
         public void SetEmpty()
         {
             // 10 人档空槽保留占位；20/40 多余槽隐藏

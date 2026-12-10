@@ -608,6 +608,8 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 UwbKillFeedHost.Current?.AddOneHighlightInfo(player, multi.comboCount);
                 var victim = ScoreCardPlayerMergeUtil.FindPlayer(match, multi.ResolveVictim()?.ResolvePlayerId() ?? 0);
                 UwbHighlightHost.EnsureOnHud()?.PlayCombo(multi.comboCount, player, victim);
+                UnityEngine.Object.FindObjectOfType<UwbGameHudPanel>(true)
+                    ?.TryPlayCardExtraScore(id, multi.comboCount, multi.extraScore);
             });
         }
 

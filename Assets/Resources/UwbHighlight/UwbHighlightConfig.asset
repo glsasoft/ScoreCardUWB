@@ -25,3 +25,11 @@ MonoBehaviour:
   - {fileID: 6663781215685272814, guid: 4610db06348a73644aabd47d1ca2573e, type: 3}
   - {fileID: 2226021664667004128, guid: ccb13efb70d832f42b970cedbc3432f4, type: 3}
   - {fileID: 1894188116591209709, guid: 2ff965d95b9721944ad62b87d1667935, type: 3}
+  cardExtraScoreBlue: {fileID: 7153885344037275032, guid: bba08ac87f0c4244b94e36901b178a11,
+    type: 3}
+  cardExtraScoreRed: {fileID: 1227080749392260982, guid: a3e7fb72c5c743f44a7d78161ca03d68,
+    type: 3}
+  cardStreakBlue: {fileID: 767612661179443597, guid: f43ed125a1575254ebd7f29c51d63e84,
+    type: 3}
+  cardStreakRed: {fileID: 4909197521004257625, guid: 29964598fc2d24c4d8ea68e78af1ce79,
+    type: 3}
