@@ -21,6 +21,8 @@ namespace LetsPiu.Character
         // 取 3 约每秒 2.25 圈，接近正常跑步步频，也是改动前 Mock 平均移速下的实际效果
         const float RunPlaybackSpeed = 3f;
         const float ShootHoldSec = 0.3f;
+        // 与 bingren_behit 片段时长一致
+        const float HitHoldSec = 0.5f;
         const float DieMinSec = 1.34f;
         const float RunStartRatio = 0.15f;
         const float RunStopRatio = 0.08f;
@@ -46,7 +48,9 @@ namespace LetsPiu.Character
         int _shootState;
         int _shootRunState;
         int _reviveState;
+        int _hitState;
         float _shootUntil;
+        float _hitUntil;
         bool _dead;
         VenueLifeLook _life;
         Transform _muzzle;
@@ -74,7 +78,11 @@ namespace LetsPiu.Character
         public int Hp => _hp;
         public int MaxHp => _maxHp;
 
-        public void FlashHit() => _life?.Flash();
+        public void FlashHit()
+        {
+            _life?.Flash();
+            PlayHitAnimation();
+        }
 
         public void SetLocationLost(bool lost) => _life?.SetLocationLost(lost);
 
@@ -162,6 +170,7 @@ namespace LetsPiu.Character
                 _shootState = FindState("Shoot");
                 _shootRunState = FindState("ShootRun");
                 _reviveState = FindState("Revive");
+                _hitState = FindState("Hit");
             }
 
             if (_tintTarget != null)
@@ -290,8 +299,19 @@ namespace LetsPiu.Character
             int state = _moving && _shootRunState != 0 ? _shootRunState : _shootState;
             if (state == 0)
                 return;
+            _hitUntil = 0f;
             _animator.CrossFade(state, 0.05f, 0);
             _shootUntil = Time.time + ShootHoldSec;
+        }
+
+        // AN04 受击反应：bingren_behit，非致死命中时播；到时间切回 Idle。
+        void PlayHitAnimation()
+        {
+            if (_animator == null || _dead || _hitState == 0)
+                return;
+            _shootUntil = 0f;
+            _animator.CrossFade(_hitState, 0.05f, 0);
+            _hitUntil = Time.time + HitHoldSec;
         }
 
         //void LateUpdate()
@@ -342,6 +362,7 @@ namespace LetsPiu.Character
                 }
                 _dead = true;
                 _shootUntil = 0f;
+                _hitUntil = 0f;
 
                 // 阵亡后走回复活点：倒地动作播完后，在走就切回走路，停下再回到倒地
                 float deadSpeed = localVelocity.magnitude;
@@ -375,6 +396,12 @@ namespace LetsPiu.Character
                 int reviveTarget = _reviveState != 0 ? _reviveState : _idleState;
                 if (reviveTarget != 0)
                     _animator.CrossFade(reviveTarget, 0.1f, 0);
+            }
+            else if (_hitUntil > 0f && Time.time >= _hitUntil)
+            {
+                _hitUntil = 0f;
+                if (_idleState != 0)
+                    _animator.CrossFade(_idleState, 0.1f, 0);
             }
             else if (_shootUntil > 0f && Time.time >= _shootUntil)
             {
