@@ -529,7 +529,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 UwbLastKillRecorder.RecordHit(shooterId, victimId);
             Emit(kill ? ScoreCardCombatCueType.ShootKill : ScoreCardCombatCueType.ShootHit, shooterId, victimId, TeamOf(match, shooterId));
             if (kill)
-                PushKillFeed(cmd, () =>
+                PushKillFeed(() =>
                 {
                     var killer = ScoreCardPlayerMergeUtil.FindPlayer(match, shooterId);
                     var death = ScoreCardPlayerMergeUtil.FindPlayer(match, victimId);
@@ -576,7 +576,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
             if (tower.light != null && tower.light.teamType.HasValue)
                 victimVenue = tower.light.teamType.Value == 0 ? 0 : 1;
             Emit(ScoreCardCombatCueType.TowerKill, 0, victimId, victimVenue);
-            PushKillFeed(cmd, () =>
+            PushKillFeed(() =>
             {
                 var victim = ScoreCardPlayerMergeUtil.FindPlayer(match, victimId);
                 if (victim != null)
@@ -600,7 +600,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
             var shooter = multi.ResolveShooter();
             int id = shooter != null ? shooter.ResolvePlayerId() : 0;
             Emit(ScoreCardCombatCueType.MultiKill, id, 0, TeamOf(match, id));
-            PushKillFeed(cmd, () =>
+            PushKillFeed(() =>
             {
                 var player = ScoreCardPlayerMergeUtil.FindPlayer(match, id);
                 if (player == null)
@@ -630,7 +630,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
             var killer = first.ResolveKiller();
             int id = killer != null ? killer.ResolvePlayerId() : 0;
             Emit(ScoreCardCombatCueType.MultiKill, id, 0, TeamOf(match, id));
-            PushKillFeed(cmd, () =>
+            PushKillFeed(() =>
             {
                 var player = ScoreCardPlayerMergeUtil.FindPlayer(match, id);
                 if (player == null)
@@ -641,7 +641,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
             });
         }
 
-        static void PushKillFeed(ScoreCardCommand cmd, Action push)
+        static void PushKillFeed(Action push)
         {
             if (push == null)
                 return;
@@ -661,12 +661,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
             if (!feed.gameObject.activeSelf)
                 feed.SetVisibleForFighting(true);
 
-            float presentDelay = VenuePlayerSync.Current != null
-                ? VenuePlayerSync.Current.interpolationDelay
-                : DefaultDisplayBufferSec;
-            // 迟到 2 秒只计网络/排队真实滞后，不含 UWB 对齐用的展示延迟（常见 2.5s）
-            if (feed.ShouldDropLate(cmd != null ? cmd.serverTimestamp : 0, presentDelay))
-                return;
+            // 击杀条按消息到达顺序展示，不做「迟到丢弃」（历史击杀也要按序补上）
             push();
         }
 

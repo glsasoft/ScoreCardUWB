@@ -8,7 +8,8 @@ using UnityEngine.UI;
 namespace LetsPiu.UI
 {
     /// <summary>
-    /// UWB 击杀消息条：右上角单列，规则按 P26（最多 5、每条 6 秒、不显示复活、迟到 2 秒丢弃）。
+    /// UWB 击杀消息条：右上角单列，规则按 P26（最多 5、每条 6 秒、不显示复活）。
+    /// 按消息到达顺序展示，不做迟到丢弃。
     /// </summary>
     public class UwbKillFeedHost : MonoBehaviour, IScoreCardKillPage, IScoreCardKillItemHost
     {
@@ -21,7 +22,6 @@ namespace LetsPiu.UI
 
         [SerializeField] int maxItems = 5;
         [SerializeField] float itemLifetimeSec = 6f;
-        [SerializeField] float lateDropSec = 2f;
         [SerializeField] bool showReviveRows;
         [SerializeField] ScoreCardKillItem killTemplate;
         [SerializeField] ScoreCardKillItem towerKillTemplate;
@@ -125,19 +125,6 @@ namespace LetsPiu.UI
                 return prefab;
             // 兼容直接挂在场景/宿主下的模板
             return null;
-        }
-
-        /// <param name="presentationDelaySec">
-        /// 比分牌事件为对齐 UWB 回放故意排队的展示延迟；不算进「迟到」窗口。
-        /// </param>
-        public bool ShouldDropLate(long serverTimestampMs, float presentationDelaySec = 0f)
-        {
-            if (serverTimestampMs <= 0 || lateDropSec <= 0f)
-                return false;
-            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            long intentionalMs = (long)(Mathf.Max(0f, presentationDelaySec) * 1000f);
-            long ageMs = now - serverTimestampMs - intentionalMs;
-            return ageMs > (long)(lateDropSec * 1000f);
         }
 
         public void AddOneKillInfo(ScoreCardPlayer killer, ScoreCardPlayer death)
