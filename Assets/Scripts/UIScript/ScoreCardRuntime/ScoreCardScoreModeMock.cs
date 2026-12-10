@@ -68,6 +68,8 @@ namespace LetsPiu.UI.ScoreCardRuntime
         int _hitCursor;
         long _matchStartMs;
         CancellationTokenSource _loopCts;
+        /// <summary>本局专用：开新局时取消，避免上一局未完成的击杀→复活把 PLAYER_REVIVE 打进新局。</summary>
+        CancellationTokenSource _matchCts;
 
         void Awake()
         {
@@ -80,6 +82,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
             Current = this;
             ScoreCardBattleMockToggle.KillCaptainAction = KillCaptain;
             ScoreCardBattleMockToggle.EndMatchAction = EndMatchWithLastKill;
+            UwbRosterHooks.PushMockRefreshSnapshot = PushScoreSnapshot;
         }
 
         void OnDestroy()
@@ -90,6 +93,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 Current = null;
                 ScoreCardBattleMockToggle.KillCaptainAction = null;
                 ScoreCardBattleMockToggle.EndMatchAction = null;
+                UwbRosterHooks.PushMockRefreshSnapshot = null;
             }
         }
 
@@ -106,6 +110,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
         public void StopMock()
         {
             _running = false;
+            CancelMatchTasks();
             if (_cts != null)
             {
                 _cts.Cancel();
@@ -113,6 +118,31 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 _cts = null;
             }
             _loopCts = null;
+        }
+
+        CancellationToken MatchToken =>
+            _matchCts != null ? _matchCts.Token
+            : (_loopCts != null ? _loopCts.Token : CancellationToken.None);
+
+        void BeginMatchToken(CancellationToken parent)
+        {
+            CancelMatchTasks();
+            _matchCts = CancellationTokenSource.CreateLinkedTokenSource(parent);
+        }
+
+        void CancelMatchTasks()
+        {
+            if (_matchCts == null)
+                return;
+            try
+            {
+                _matchCts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            _matchCts.Dispose();
+            _matchCts = null;
         }
 
         async UniTaskVoid RunLoop(CancellationToken ct)
@@ -166,13 +196,13 @@ namespace LetsPiu.UI.ScoreCardRuntime
                         if (Random.value < 0.25f)
                             n = 2;
                         for (int i = 0; i < n; i++)
-                            TryStartKillWave(ct);
+                            TryStartKillWave(MatchToken);
                         nextKill = t + killIntervalSec;
                     }
 
                     if (t >= nextTower)
                     {
-                        TryStartTowerKill(ct);
+                        TryStartTowerKill(MatchToken);
                         nextTower = t + towerIntervalSec;
                     }
 
@@ -207,6 +237,9 @@ namespace LetsPiu.UI.ScoreCardRuntime
 
         async UniTask BeginMatchAsync(CancellationToken ct)
         {
+            // 先掐断上一局还在跑的击杀/炮杀→复活，再清状态开新局
+            BeginMatchToken(ct);
+
             // 人数由设置面板决定：固定手填，或 10→20→40 循环
             int roster = UwbMockBattleHooks.TakeMatchPlayerCount != null
                 ? UwbMockBattleHooks.TakeMatchPlayerCount()
@@ -214,12 +247,19 @@ namespace LetsPiu.UI.ScoreCardRuntime
             // 人数一确定就让 HUD 切到对应档位，不等定位 Mock 重建玩家
             UwbHudData.NotifyNewMatchRoster(roster);
             UwbMockBattleHooks.SetMockPlayerCount?.Invoke(roster);
+            // 人数未变时 SetMockPlayerCount 只均分队别、不重建；再等一帧让 CollectViews 读到新 team
+            await UniTask.Yield(cancellationToken: ct);
 
             // 等定位 Mock 重建出双方真人（CollectLiveTeams 在空场时会灌假名单并返回 false）
             for (int i = 0; i < 50 && !ct.IsCancellationRequested; i++)
             {
-                if (CollectLiveTeams() && Mathf.Abs(_red.Count + _blue.Count - roster) <= 2)
+                if (CollectLiveTeams()
+                    && Mathf.Abs(_red.Count + _blue.Count - roster) <= 2
+                    && Mathf.Abs(_red.Count - _blue.Count) <= 2)
                     break;
+                // 仍一边倒：再均分一次（联盟刚切过来、名册同步又写脏了）
+                if (i == 10 || i == 25)
+                    UwbRuntime.Current?.NormalizeMockTagTeamsEven();
                 await UniTask.Delay(100, cancellationToken: ct);
             }
 
@@ -291,7 +331,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
         {
             // 仅敌对互打；优先集火残血，少数先死，避免全员平均掉血后一起倒。
             int pairs = Mathf.Clamp(1 + (_red.Count + _blue.Count) / 12, 1, 3);
-            var ct = _loopCts != null ? _loopCts.Token : CancellationToken.None;
+            var ct = MatchToken;
             for (int p = 0; p < pairs; p++)
             {
                 if (!TryPickFightPair(out int shooter, out int victim, out bool shooterIsRed))
@@ -345,11 +385,27 @@ namespace LetsPiu.UI.ScoreCardRuntime
 
         void TryStartTowerKill(CancellationToken ct)
         {
-            // 优先炮杀残血一方
+            // 优先打残血一方；约一半只发防御击中（SHOOT TARGET_LIGHT HIT），一半走致死+TOWER_KILL
             bool victimIsRed = Random.value < 0.5f;
             var list = victimIsRed ? _red : _blue;
             int victim = PickWeightedAlive(list);
-            if (victim <= 0 || !_busy.Add(victim))
+            if (victim <= 0)
+                return;
+
+            int lightTeam = victimIsRed ? 1 : 0;
+            int shortCode = lightTeam == 0 ? 103 : 104;
+            if (Random.value < 0.5f)
+            {
+                int hp = BloodOf(victim);
+                int next = Mathf.Max(1, hp - Random.Range(18, 36));
+                SetBlood(victim, next);
+                Fire(ScoreCardMockMqtt.BuildEvent(
+                    ScoreCardSubCode.Shoot,
+                    BuildLightShoot("HIT", shortCode, lightTeam, victim, next)));
+                return;
+            }
+
+            if (!_busy.Add(victim))
                 return;
             TowerKillThenReviveAsync(victim, ct).Forget();
         }
@@ -456,13 +512,19 @@ namespace LetsPiu.UI.ScoreCardRuntime
             {
                 SetBlood(victimId, 0);
                 _buffHolders.Remove(victimId);
-                // 炮杀：受害者对侧得分
+                // 炮杀：受害者对侧得分；对齐服务端 14f24b4：先 SHOOT(TARGET_LIGHT) 再 TOWER_KILL
                 bool victimIsRed = _red.Contains(victimId);
                 AddTeamScore(!victimIsRed, 12);
                 IncStat(_deaths, victimId);
+                // 防御灯所属队 = 受害者对侧：ScoreCard teamType 0红 1蓝
+                int lightTeam = victimIsRed ? 1 : 0;
+                int shortCode = lightTeam == 0 ? 103 : 104;
+                Fire(ScoreCardMockMqtt.BuildEvent(
+                    ScoreCardSubCode.Shoot,
+                    BuildLightShoot("KILL", shortCode, lightTeam, victimId, 0)));
                 Fire(ScoreCardMockMqtt.BuildEvent(
                     ScoreCardSubCode.TowerKill,
-                    "{\"victim\":" + BuildPlayerPartial(victimId, 0) + "}"));
+                    BuildTowerKill(shortCode, lightTeam, victimId)));
                 PushScoreSnapshot();
                 await WaitHomeThenReviveAsync(victimId, ct);
             }
@@ -697,8 +759,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 return;
             }
 
-            var ct = _loopCts != null ? _loopCts.Token : CancellationToken.None;
-            KillThenReviveAsync(killer, victim, !red, ct).Forget();
+            KillThenReviveAsync(killer, victim, !red, MatchToken).Forget();
             Debug.Log($"[{LogTag}] 手动触发{(red ? "红" : "蓝")}队长死亡 victim={victim} killer={killer}");
         }
 
@@ -859,6 +920,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
         {
             var sb = new StringBuilder(160);
             sb.Append("{\"type\":\"").Append(type).Append("\",");
+            sb.Append("\"hitterType\":\"PLAYER\",\"hitterNo\":").Append(shooterId).Append(',');
             sb.Append("\"shooter\":{\"id\":").Append(shooterId);
             if (shooterKillNum >= 0)
                 sb.Append(",\"killNum\":").Append(shooterKillNum);
@@ -870,6 +932,25 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 sb.Append(",\"beKillNum\":").Append(victimBeKillNum);
             sb.Append("}}");
             return sb.ToString();
+        }
+
+        /// <summary>对齐 ScoreCardSender.sendLightShoot：防御灯 type=2。</summary>
+        static string BuildLightShoot(string type, int shortCode, int lightTeamType, int victimId, int victimBlood)
+        {
+            return "{\"type\":\"" + type +
+                   "\",\"hitterType\":\"TARGET_LIGHT\",\"hitterNo\":" + shortCode +
+                   ",\"light\":{\"id\":" + shortCode + ",\"shortCode\":" + shortCode +
+                   ",\"groupNo\":1,\"type\":2,\"teamType\":" + lightTeamType +
+                   "},\"victim\":{\"id\":" + victimId + ",\"blood\":" + victimBlood +
+                   "},\"assistList\":[]}";
+        }
+
+        static string BuildTowerKill(int shortCode, int lightTeamType, int victimId)
+        {
+            return "{\"hitterType\":\"TARGET_LIGHT\",\"hitterNo\":" + shortCode +
+                   ",\"light\":{\"id\":" + shortCode + ",\"shortCode\":" + shortCode +
+                   ",\"groupNo\":1,\"type\":2,\"teamType\":" + lightTeamType +
+                   "},\"victim\":" + BuildPlayerPartial(victimId, 0) + "}";
         }
 
         // 额外加分数值取 ScoreCardUnity 按服务端实测写的：2 连 3 分、3 连 5 分、4 连 7 分、5 连及以上 10 分

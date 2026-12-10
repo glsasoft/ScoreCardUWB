@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using LetsPiu.Character;
+using LetsPiu.Common.Network.Model.ScoreCard;
 using UnityEngine;
 
 namespace LetsPiu.UI.ScoreCardRuntime
@@ -424,6 +425,9 @@ namespace LetsPiu.UI.ScoreCardRuntime
             Transform parent = s_Views.Count > 0 && s_Views[0] != null ? s_Views[0].transform.parent : null;
             HideLiveWorld();
             HideHud();
+            // HighlightHost 在 HideHud 时保留，标题条叠在回顾画面上
+            UwbHighlightHost.EnsureOnHud()?.ShowLastKill(
+                ResolvePlayerName(shooterId), ResolvePlayerName(victimId));
             s_VcamAnimator = vcam.GetComponentInChildren<Animator>(true);
             if (s_VcamAnimator != null)
             {
@@ -616,6 +620,15 @@ namespace LetsPiu.UI.ScoreCardRuntime
             s_Tracer = null;
         }
 
+        static string ResolvePlayerName(int playerId)
+        {
+            var match = ScoreCardMatchDataHub.Current;
+            var p = ScoreCardPlayerMergeUtil.FindPlayer(match, playerId);
+            if (p != null && !string.IsNullOrEmpty(p.customerName))
+                return p.customerName;
+            return playerId > 0 ? playerId.ToString() : "?";
+        }
+
         static void HideLiveWorld()
         {
             s_HiddenRenderers.Clear();
@@ -676,6 +689,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
             if (!s_Active)
                 return;
             s_Active = false;
+            UwbHighlightHost.Current?.HideBanner();
 
             DestroyTracer();
             if (s_Shooter != null)

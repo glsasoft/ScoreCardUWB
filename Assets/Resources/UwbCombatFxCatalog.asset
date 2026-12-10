@@ -30,6 +30,10 @@ MonoBehaviour:
     type: 3}
   townBulletBlue: {fileID: 6840403971189777296, guid: 71bccbed0bc1b3340899f7c92a7afbdd,
     type: 3}
+  townShotRed: {fileID: 8863024066422011417, guid: 86dbefcab59f5f64aaa1071e90cd5517,
+    type: 3}
+  townShotBlue: {fileID: 8260529194220402724, guid: 2077d3cdc536f274a8e4a33b87e655e7,
+    type: 3}
   buffRed: {fileID: 224361524806833200, guid: 5c39ea758838e0a4a859e91c8e5af142, type: 3}
   buffBlue: {fileID: 2253456892468429014, guid: 7f1d4b63e7f7371449789befb81ff10f,
     type: 3}

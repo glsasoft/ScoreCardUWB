@@ -17,15 +17,18 @@ namespace LetsPiu.Character.Uwb
         const string HostName = "UwbSettingsPanel_Host";
         const int TapNeed = 2;
         const float TapWindowSec = 1.2f;
-        const float TitleHeight = 48f;
-        const float CloseWidth = 52f;
-        const float Pad = 14f;
-        const float TabHeight = 46f;
+        const float TitleHeight = 38f;
+        const float CloseWidth = 40f;
+        const float Pad = 10f;
+        const float TabHeight = 32f;
         const int ModeCount = 4;
         const int SimTabIndex = 4;
         const int SystemTabIndex = 5;
         const int TargetLightTabIndex = 6;
-        const float WindowMaxWidth = 1320f;
+        const int TagTabIndex = 7;
+        const float FooterHeight = 30f;
+        const string OpacityPrefKey = "UwbSettings_Opacity";
+        const float MinOpacity = 0.25f;
         const string ShowFpsPrefKey = "UwbSettings_ShowFps";
         const float FpsRefreshSec = 0.5f;
 
@@ -122,10 +125,11 @@ namespace LetsPiu.Character.Uwb
         string _yawDegrees = "-90";
         readonly string[] _modeNames = { "LiveWs", "LiveMqtt", "LiveUdp", "Mock" };
         readonly string[] _modeLabels = { "真机WS", "真机MQTT", "真机UDP", "Mock" };
-        readonly string[] _tabLabels = { "真机WS", "真机MQTT", "真机UDP", "Mock", "仿真", "系统设置", "靶灯" };
+        readonly string[] _tabLabels = { "真机WS", "真机MQTT", "真机UDP", "Mock", "仿真", "系统设置", "靶灯", "标签绑定" };
 
         bool IsSystemTab => _editTab == SystemTabIndex;
         bool IsTargetLightTab => _editTab == TargetLightTabIndex;
+        bool IsTagTab => _editTab == TagTabIndex;
 
         VenueTargetLightLayout _tlEdit;
         int _tlSel;
@@ -156,6 +160,7 @@ namespace LetsPiu.Character.Uwb
         GUIStyle _titleBar;
         GUIStyle _contentBox;
         GUIStyle _label;
+        GUIStyle _footerLabel;
         GUIStyle _field;
         GUIStyle _btn;
         GUIStyle _title;
@@ -165,6 +170,7 @@ namespace LetsPiu.Character.Uwb
         GUIStyle _tabApplied;
         GUIStyle _selectedBtn;
         bool _stylesReady;
+        float _opacity = -1f;
         readonly List<Texture2D> _ownedTextures = new List<Texture2D>();
 
         void Awake()
@@ -300,9 +306,14 @@ namespace LetsPiu.Character.Uwb
             EnsureStyles();
             EnsureWindowRect();
             HandleWindowDragAndClose();
+            if (_opacity < 0f)
+                _opacity = Mathf.Clamp(PlayerPrefs.GetFloat(OpacityPrefKey, 0.85f), MinOpacity, 1f);
+
+            // 整个窗口（底色、文字、按钮）统一乘透明度，底下的场景能透出来
+            Color uiColor = GUI.color;
+            GUI.color = new Color(uiColor.r, uiColor.g, uiColor.b, uiColor.a * _opacity);
 
             // Windows Player 上 GUIStyle.background 的运行时贴图常画不出来，改用 whiteTexture 铺底。
-            FillRect(new Rect(0f, 0f, Screen.width, Screen.height), new Color(0f, 0f, 0f, 0.5f));
             FillRect(_windowRect, new Color(0.08f, 0.08f, 0.1f, 0.96f));
 
             Rect titleRect = new Rect(_windowRect.x, _windowRect.y, _windowRect.width - CloseWidth, TitleHeight);
@@ -318,6 +329,7 @@ namespace LetsPiu.Character.Uwb
             {
                 _visible = false;
                 _dragging = false;
+                GUI.color = uiColor;
                 return;
             }
 
@@ -325,8 +337,7 @@ namespace LetsPiu.Character.Uwb
             float innerW = _windowRect.width - Pad * 2f;
             float x0 = _windowRect.x + Pad;
 
-            DrawTopTabs(new Rect(x0, y, innerW, TabHeight));
-            y += TabHeight + 8f;
+            y += DrawTopTabs(new Rect(x0, y, innerW, TabHeight)) + 6f;
 
             if (IsSystemTab)
             {
@@ -347,6 +358,12 @@ namespace LetsPiu.Character.Uwb
                     "靶灯位置：改动立即生效，点「保存到本机」后重启也保留（无需点应用）",
                     _label);
             }
+            else if (IsTagTab)
+            {
+                GUI.Label(new Rect(x0, y, innerW, 28f),
+                    "标签绑定：服务器玩家列表里的 uwbCode（标签 uid）与实时定位对照，只读（无需点应用）",
+                    _label);
+            }
             else
             {
                 GUI.Label(
@@ -365,12 +382,13 @@ namespace LetsPiu.Character.Uwb
                 y += 26f;
             }
 
-            float contentBottomPad = IsSystemTab || IsTargetLightTab ? 8f : 70f;
+            bool hasBottomButton = !(IsSystemTab || IsTargetLightTab || IsTagTab);
+            float contentBottomPad = (hasBottomButton ? 50f : 4f) + FooterHeight;
             Rect contentRect = new Rect(x0, y, innerW, _windowRect.yMax - y - contentBottomPad - Pad);
             FillRect(contentRect, new Color(0.12f, 0.12f, 0.14f, 1f));
             GUILayout.BeginArea(new Rect(contentRect.x + 12f, contentRect.y + 10f,
                 contentRect.width - 24f, contentRect.height - 16f));
-            _scroll = GUILayout.BeginScrollView(_scroll);
+            _scroll = GUILayout.BeginScrollView(_scroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar);
 
             if (IsSystemTab)
             {
@@ -379,6 +397,10 @@ namespace LetsPiu.Character.Uwb
             else if (IsTargetLightTab)
             {
                 DrawTargetLightContent();
+            }
+            else if (IsTagTab)
+            {
+                DrawTagBindingContent();
             }
             else if (IsSimTab)
             {
@@ -471,6 +493,38 @@ namespace LetsPiu.Character.Uwb
                         _replayVictim = LabeledField("被击杀者编号（0=自动）", _replayVictim);
                         if (GUILayout.Button("结束比赛并回顾最后击杀", _btn, GUILayout.Height(44)))
                             TriggerEndMatch();
+
+                        GUILayout.Space(12);
+                        GUILayout.Label("战况同步（P33）：断流冻结 + 重连先快照后事件", _title);
+                        string syncSt = UwbRosterHooks.SyncStatusText != null
+                            ? UwbRosterHooks.SyncStatusText()
+                            : "未注册";
+                        GUILayout.Label("状态：" + syncSt, _label);
+                        GUILayout.BeginHorizontal();
+                        if (GUILayout.Button("模拟断流", _btn, GUILayout.Height(44)))
+                        {
+                            UwbRosterHooks.ForceSyncLost?.Invoke();
+                            _status = "已进入「战况同步中」：人物冻结，后续命中会暂存等待快照";
+                        }
+                        if (GUILayout.Button("推送快照解除", _btn, GUILayout.Height(44)))
+                        {
+                            if (UwbRosterHooks.PushMockRefreshSnapshot != null)
+                            {
+                                UwbRosterHooks.PushMockRefreshSnapshot.Invoke();
+                                _status = "已推送 REFRESH_DATA：丢弃断流期间命中并解除同步";
+                            }
+                            else
+                            {
+                                UwbRosterHooks.ClearSyncLost?.Invoke();
+                                _status = "Mock 快照未就绪，已直接解除同步遮罩";
+                            }
+                        }
+                        if (GUILayout.Button("直接解除", _btn, GUILayout.Height(44)))
+                        {
+                            UwbRosterHooks.ClearSyncLost?.Invoke();
+                            _status = "已丢弃暂存并解除「战况同步中」";
+                        }
+                        GUILayout.EndHorizontal();
                         break;
                 }
 
@@ -498,20 +552,39 @@ namespace LetsPiu.Character.Uwb
 
             if (IsSimTab)
             {
-                float btnH = 52f;
-                float yBtn = _windowRect.yMax - Pad - btnH;
+                float btnH = 40f;
+                float yBtn = _windowRect.yMax - Pad - FooterHeight - btnH;
                 Rect simRect = new Rect(x0, yBtn, innerW, btnH);
                 if (GUI.Button(simRect, "开始仿真（清场后跑一次所选日志）", _btn))
                     StartSimulationOnce();
             }
-            else if (!IsSystemTab && !IsTargetLightTab)
+            else if (!IsSystemTab && !IsTargetLightTab && !IsTagTab)
             {
-                float btnH = 52f;
-                float yBtn = _windowRect.yMax - Pad - btnH;
+                float btnH = 40f;
+                float yBtn = _windowRect.yMax - Pad - FooterHeight - btnH;
                 Rect applyRect = new Rect(x0, yBtn, innerW, btnH);
                 if (GUI.Button(applyRect,
                         "应用（切换到「" + _modeLabels[Mathf.Clamp(_editTab, 0, ModeCount - 1)] + "」并保存）", _btn))
                     ApplyAndSave();
+            }
+
+            DrawOpacityFooter(uiColor);
+        }
+
+        // 右下角透明度滑块，自己用不透明绘制，调到最低也不会看不见
+        void DrawOpacityFooter(Color restoreColor)
+        {
+            GUI.color = restoreColor;
+            float sliderW = 150f;
+            float labelW = 120f;
+            float y = _windowRect.yMax - Pad - FooterHeight + 4f;
+            float right = _windowRect.xMax - Pad;
+            GUI.Label(new Rect(right - sliderW - labelW - 8f, y - 3f, labelW, 26f), "透明度 " + Mathf.RoundToInt(_opacity * 100f) + "%", _footerLabel);
+            float next = GUI.HorizontalSlider(new Rect(right - sliderW, y + 4f, sliderW, 18f), _opacity, MinOpacity, 1f);
+            if (!Mathf.Approximately(next, _opacity))
+            {
+                _opacity = next;
+                PlayerPrefs.SetFloat(OpacityPrefKey, _opacity);
             }
         }
 
@@ -561,17 +634,17 @@ namespace LetsPiu.Character.Uwb
             GUILayout.Label("这里调位置，并设置每个固定编号对应的服务器短编号（默认 1→101 … 22→122，门店不同时改这里）。作用和亮灭由服务器按短编号下发。调整期间 22 个靶灯都会显示，选中的靶灯在地图上闪烁。", _label);
             GUILayout.Label("坐标是 3D 地图世界坐标：屏幕上往右 X 变小，往上 Z 变小。", _label);
 
-            const int columns = 7;
+            const int columns = 4;
             if (_tlEdit.lights.Count > 0)
             {
                 var names = new string[_tlEdit.lights.Count];
                 for (int i = 0; i < names.Length; i++)
                 {
                     int no = _tlEdit.lights[i].no;
-                    names[i] = no + "号(" + VenueTargetLightConfig.ShortCodeOf(_tlEdit.lights[i]) + ") " + VenueTargetLightConfig.RoleLabel(host.RoleOf(no));
+                    names[i] = no + "号  短编号 " + VenueTargetLightConfig.ShortCodeOf(_tlEdit.lights[i]) + "\n" + VenueTargetLightConfig.RoleLabel(host.RoleOf(no));
                 }
                 int rows = (names.Length + columns - 1) / columns;
-                int sel = GUILayout.SelectionGrid(_tlSel, names, columns, _btn, GUILayout.Height(rows * 44f));
+                int sel = GUILayout.SelectionGrid(_tlSel, names, columns, _btn, GUILayout.Height(rows * 46f));
                 if (sel != _tlSel)
                 {
                     _tlSel = sel;
@@ -646,6 +719,106 @@ namespace LetsPiu.Character.Uwb
                 _status = "已复制到剪贴板并写入日志，可发给开发写进代码出厂默认";
             }
             GUILayout.EndHorizontal();
+        }
+
+        readonly List<ScoreCardPlayer> _tagRoster = new List<ScoreCardPlayer>(64);
+
+        // 玩家名册（服务器 uwbCode）对照实时定位：一眼看出谁没绑标签、谁的标签没上线、谁的 uid 填错了
+        void DrawTagBindingContent()
+        {
+            GUILayout.Label("标签绑定与在线状态", _title);
+            UwbRuntime runtime = FindRuntime();
+            VenuePlayerSync sync = VenuePlayerSync.Current;
+            if (runtime == null || sync == null)
+            {
+                GUILayout.Label("进入场馆画面后才能查看。", _label);
+                return;
+            }
+
+            _tagRoster.Clear();
+            UwbRosterHooks.CollectRoster?.Invoke(_tagRoster);
+            UwbTagRegistry registry = runtime.TagRegistry;
+
+            int bound = 0;
+            int online = 0;
+            for (int i = 0; i < _tagRoster.Count; i++)
+            {
+                if (string.IsNullOrWhiteSpace(_tagRoster[i].uwbCode))
+                    continue;
+                bound++;
+                if (sync.TryGetUwbAge(_tagRoster[i].id, out float age) && age < 3f)
+                    online++;
+            }
+
+            GUILayout.Label(
+                "名册 " + _tagRoster.Count + " 人，已绑标签 " + bound + " 人，定位中 " + online + " 人",
+                _label);
+            GUILayout.Space(6);
+
+            Color oldColor = GUI.contentColor;
+            float colW = Mathf.Max(120f, (_windowRect.width - Pad * 2f - 50f) * 0.3f);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("玩家", _label, GUILayout.Width(colW));
+            GUILayout.Label("标签 uid（uwbCode）", _label, GUILayout.Width(colW));
+            GUILayout.Label("状态", _label);
+            GUILayout.EndHorizontal();
+
+            if (_tagRoster.Count == 0)
+                GUILayout.Label("还没有收到玩家名册（赛前或比赛中才有）。", _label);
+
+            for (int i = 0; i < _tagRoster.Count; i++)
+            {
+                ScoreCardPlayer p = _tagRoster[i];
+                string code = (p.uwbCode ?? "").Trim();
+                string state;
+                Color color;
+                if (code.Length == 0)
+                {
+                    state = "未绑定标签（服务器没有 uwbCode）";
+                    color = new Color(1f, 0.78f, 0.25f);
+                }
+                else if (!sync.TryGetUwbAge(p.id, out float age))
+                {
+                    state = "标签没有定位数据（未开机，或 uid 与 IPS 里的不一致）";
+                    color = new Color(1f, 0.45f, 0.4f);
+                }
+                else if (age > 10f)
+                {
+                    state = "定位丢失 " + age.ToString("0") + " 秒";
+                    color = new Color(1f, 0.45f, 0.4f);
+                }
+                else
+                {
+                    state = "定位中（" + age.ToString("0.0") + " 秒前）";
+                    color = new Color(0.45f, 0.9f, 0.5f);
+                }
+
+                GUILayout.BeginHorizontal();
+                GUILayout.Label((string.IsNullOrEmpty(p.customerName) ? "玩家" : p.customerName) + "  #" + p.id +
+                                (p.vestId > 0 ? "（马甲 " + p.vestId + "）" : ""), _label, GUILayout.Width(colW));
+                GUILayout.Label(code.Length == 0 ? "-" : code, _label, GUILayout.Width(colW));
+                GUI.contentColor = color;
+                GUILayout.Label(state, _label);
+                GUI.contentColor = oldColor;
+                GUILayout.EndHorizontal();
+            }
+
+            // 收到过定位但没有对应到玩家的标签（没绑马甲、或还没有名册时的临时编号）
+            bool header = false;
+            for (int i = 0; i < registry.bindings.Count; i++)
+            {
+                UwbTagRegistry.Binding b = registry.bindings[i];
+                if (b == null || b.fromServer || !sync.TryGetUwbAge(b.playerId, out float age) || age > 30f)
+                    continue;
+                if (!header)
+                {
+                    header = true;
+                    GUILayout.Space(10);
+                    GUILayout.Label("有定位但没对应到玩家的标签", _title);
+                }
+
+                GUILayout.Label(b.uid + "　临时编号 " + b.playerId + "　" + age.ToString("0.0") + " 秒前", _label);
+            }
         }
 
         void LoadTargetLightFields()
@@ -825,8 +998,8 @@ namespace LetsPiu.Character.Uwb
             foreach (UwbIpsTagParams.Row row in UwbIpsTagParams.Table)
             {
                 GUILayout.BeginHorizontal();
-                GUILayout.Label(row.label, _label, GUILayout.Width(260));
-                GUILayout.Label(row.value, _label, GUILayout.Width(150));
+                GUILayout.Label(row.label, _label, GUILayout.Width(150));
+                GUILayout.Label(row.value, _label, GUILayout.Width(90));
                 GUILayout.Label(row.field + (string.IsNullOrEmpty(row.note) ? "" : "（" + row.note + "）"), _label);
                 GUILayout.EndHorizontal();
             }
@@ -880,14 +1053,21 @@ namespace LetsPiu.Character.Uwb
             ScoreCardTestDevicePresets.RequestClearRegisterAndReturnToLogin();
         }
 
-        void DrawTopTabs(Rect area)
+        // 标签页按宽度自动分行，返回占用的总高度
+        float DrawTopTabs(Rect area)
         {
             int tabCount = _tabLabels.Length;
-            float gap = 6f;
-            float w = (area.width - gap * (tabCount - 1)) / tabCount;
+            float gap = 4f;
+            const float minTabW = 84f;
+            int perRow = Mathf.Max(1, Mathf.FloorToInt((area.width + gap) / (minTabW + gap)));
+            int rows = Mathf.CeilToInt(tabCount / (float)perRow);
+            perRow = Mathf.CeilToInt(tabCount / (float)rows);
+            float w = (area.width - gap * (perRow - 1)) / perRow;
             for (int i = 0; i < tabCount; i++)
             {
-                Rect r = new Rect(area.x + i * (w + gap), area.y, w, area.height);
+                int row = i / perRow;
+                int col = i % perRow;
+                Rect r = new Rect(area.x + col * (w + gap), area.y + row * (area.height + gap), w, area.height);
                 GUIStyle style = _tabIdle;
                 if (i < ModeCount && i == _appliedTab)
                     style = _tabApplied;
@@ -921,10 +1101,16 @@ namespace LetsPiu.Character.Uwb
                         _status = "";
                         _tlEdit = null;
                     }
+                    else if (i == TagTabIndex)
+                    {
+                        _status = "";
+                    }
                     else
                         _status = "编辑: " + _modeLabels[i] + "（尚未应用）";
                 }
             }
+
+            return rows * area.height + (rows - 1) * gap;
         }
 
         void DrawSimContent()
@@ -1081,8 +1267,9 @@ namespace LetsPiu.Character.Uwb
 
         void EnsureWindowRect()
         {
-            float w = Mathf.Min(WindowMaxWidth, Screen.width - 32f);
-            float h = Mathf.Min(960f, Screen.height - 32f);
+            // 1080p 下约 670×540；宽度内容自动换行，高度超出用滚动条
+            float w = Mathf.Min(Mathf.Clamp(Screen.width * 0.35f, 560f, 780f), Screen.width - 32f);
+            float h = Mathf.Min(Mathf.Clamp(Screen.height * 0.5f, 420f, 700f), Screen.height - 32f);
             if (!_hasWindowPos)
             {
                 _windowRect = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.5f, w, h);
@@ -1289,7 +1476,7 @@ namespace LetsPiu.Character.Uwb
             _offsetStep = LabeledField("步进（米）", _offsetStep);
             float step = Mathf.Max(0.01f, ParseFloat(_offsetStep, 0.1f));
 
-            float btn = 44f;
+            float btn = 38f;
             GUILayout.BeginHorizontal();
             GUILayout.FlexibleSpace();
             if (GUILayout.Button("上 Z+", _btn, GUILayout.Width(btn * 1.4f), GUILayout.Height(btn)))
@@ -1438,10 +1625,12 @@ namespace LetsPiu.Character.Uwb
                 : fallback;
         }
 
+        float LabelColumnWidth => Mathf.Clamp(_windowRect.width * 0.34f, 150f, 260f);
+
         string LabeledField(string label, string value)
         {
             GUILayout.BeginHorizontal();
-            GUILayout.Label(label, _label, GUILayout.Width(150));
+            GUILayout.Label(label, _label, GUILayout.Width(LabelColumnWidth));
             string next = GUILayout.TextField(value ?? "", _field);
             GUILayout.EndHorizontal();
             return next;
@@ -1450,7 +1639,7 @@ namespace LetsPiu.Character.Uwb
         void DrawToggle(string label, ref bool value)
         {
             GUILayout.BeginHorizontal();
-            GUILayout.Label(label, _label, GUILayout.Width(150));
+            GUILayout.Label(label, _label, GUILayout.Width(LabelColumnWidth));
             value = GUILayout.Toggle(value, value ? "开" : "关", _btn);
             GUILayout.EndHorizontal();
         }
@@ -1459,7 +1648,7 @@ namespace LetsPiu.Character.Uwb
         {
             if (_stylesReady)
                 return;
-            int fs = Mathf.Max(16, fontSize);
+            int fs = Mathf.Clamp(Mathf.RoundToInt(Screen.height / 68f), 13, 24);
 
             _box = new GUIStyle(GUI.skin.box);
             _titleBar = new GUIStyle(GUI.skin.box);
@@ -1472,6 +1661,7 @@ namespace LetsPiu.Character.Uwb
                 wordWrap = true,
                 normal = { textColor = Color.white }
             };
+            _footerLabel = new GUIStyle(_label) { wordWrap = false, alignment = TextAnchor.MiddleRight };
             _title = new GUIStyle(GUI.skin.label)
             {
                 fontSize = fs + 3,
@@ -1536,7 +1726,7 @@ namespace LetsPiu.Character.Uwb
         static void FillRect(Rect r, Color c)
         {
             Color prev = GUI.color;
-            GUI.color = c;
+            GUI.color = new Color(c.r, c.g, c.b, c.a * prev.a);
             GUI.DrawTexture(r, Texture2D.whiteTexture);
             GUI.color = prev;
         }

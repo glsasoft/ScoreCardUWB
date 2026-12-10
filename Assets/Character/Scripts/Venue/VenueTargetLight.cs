@@ -25,6 +25,19 @@ namespace LetsPiu.Character
         bool m_HasColor;
         bool m_Red;
 
+        // 结构条：BUFF 灯头顶的世界空间血条，始终面向相机
+        const float BarWidth = 2.6f;
+        const float BarHeight = 0.42f;
+        const float BarGap = 0.5f;
+        const float BreathSeconds = 1.6f;
+        static Material s_BarMaterial;
+        Transform m_BarRoot;
+        Transform m_BarFill;
+        Renderer m_BarFillRenderer;
+        int m_Blood;
+        int m_MaxBlood;
+        float m_BreathUntil;
+
         public int No { get; private set; }
         public VenueTargetLightRole Role { get; private set; } = VenueTargetLightRole.None;
         public bool Lit { get; set; } = true;
@@ -75,6 +88,19 @@ namespace LetsPiu.Character
             m_Renderer.sharedMaterials = mats;
         }
 
+        /// <summary>BUFF 灯当前血量；max 小于等于 0 表示这个灯没有结构条。</summary>
+        public void SetStructure(int blood, int max)
+        {
+            m_Blood = blood;
+            m_MaxBlood = max;
+        }
+
+        /// <summary>脱战回血时轻微呼吸一会儿。</summary>
+        public void Breathe()
+        {
+            m_BreathUntil = Time.time + BreathSeconds;
+        }
+
         public void Flash()
         {
             if (Lit)
@@ -98,17 +124,87 @@ namespace LetsPiu.Character
                 return;
 
             float target = Lit ? 1f : 0f;
+            bool breathing = Lit && Time.time < m_BreathUntil;
+            if (breathing)
+                target = 0.55f + 0.45f * (0.5f + 0.5f * Mathf.Sin(Time.time * 6f));
             if (Time.time < m_FlashUntil)
                 target = FlashLevel;
             if (Highlight)
                 target = 0.2f + 2f * Mathf.Abs(Mathf.Sin(Time.unscaledTime * 6f));
 
-            m_Level = Highlight ? target : Mathf.MoveTowards(m_Level, target, Time.deltaTime * 8f);
+            m_Level = Highlight || breathing ? target : Mathf.MoveTowards(m_Level, target, Time.deltaTime * 8f);
             m_Face.SetColor(EmissionId, m_BaseEmission * m_Level);
+        }
+
+        void LateUpdate()
+        {
+            bool show = Lit && m_MaxBlood > 0 && m_Blood >= 0 && m_Renderer != null;
+            if (!show)
+            {
+                if (m_BarRoot != null && m_BarRoot.gameObject.activeSelf)
+                    m_BarRoot.gameObject.SetActive(false);
+                return;
+            }
+
+            if (m_BarRoot == null)
+                BuildBar();
+            if (m_BarRoot == null)
+                return;
+            if (!m_BarRoot.gameObject.activeSelf)
+                m_BarRoot.gameObject.SetActive(true);
+
+            Camera cam = Camera.main;
+            if (cam != null)
+                m_BarRoot.rotation = Quaternion.LookRotation(cam.transform.forward, cam.transform.up);
+            m_BarRoot.position = new Vector3(transform.position.x, m_Renderer.bounds.max.y + BarGap, transform.position.z);
+
+            float ratio = Mathf.Clamp01(m_Blood / (float)m_MaxBlood);
+            m_BarFill.localScale = new Vector3(Mathf.Max(0.0001f, BarWidth * ratio), BarHeight * 0.7f, 1f);
+            m_BarFill.localPosition = new Vector3(-BarWidth * (1f - ratio) * 0.5f, 0f, -0.02f);
+            m_BarFillRenderer.material.color = m_Red ? new Color(1f, 0.25f, 0.2f, 1f) : new Color(0.3f, 0.6f, 1f, 1f);
+        }
+
+        void OnDisable()
+        {
+            if (m_BarRoot != null)
+                m_BarRoot.gameObject.SetActive(false);
+        }
+
+        void BuildBar()
+        {
+            if (s_BarMaterial == null)
+            {
+                Shader shader = Shader.Find("Sprites/Default");
+                if (shader == null)
+                    return;
+                s_BarMaterial = new Material(shader);
+            }
+
+            m_BarRoot = new GameObject("StructureBar_" + No).transform;
+            m_BarRoot.SetParent(transform.parent, false);
+            Transform bg = MakeQuad("Bg", new Color(0f, 0f, 0f, 0.65f), out _);
+            bg.localScale = new Vector3(BarWidth + 0.2f, BarHeight, 1f);
+            m_BarFill = MakeQuad("Fill", Color.white, out m_BarFillRenderer);
+        }
+
+        Transform MakeQuad(string name, Color color, out Renderer renderer)
+        {
+            GameObject quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            quad.name = name;
+            Destroy(quad.GetComponent<Collider>());
+            quad.transform.SetParent(m_BarRoot, false);
+            renderer = quad.GetComponent<Renderer>();
+            renderer.sharedMaterial = s_BarMaterial;
+            renderer.material.color = color;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            return quad.transform;
         }
 
         void OnDestroy()
         {
+            if (m_BarRoot != null)
+                Destroy(m_BarRoot.gameObject);
             if (m_Face != null)
                 Destroy(m_Face);
         }

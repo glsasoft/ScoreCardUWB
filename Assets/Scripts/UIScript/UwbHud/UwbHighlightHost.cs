@@ -7,6 +7,7 @@ using LetsPiu.Main.Common.Scripts;
 using LetsPiu.UI.ScoreCardCommon;
 using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace LetsPiu.UI
 {
@@ -20,6 +21,7 @@ namespace LetsPiu.UI
 
         const string BannerPath = "UwbHighlight/UwbFirstKillBanner";
         const string ConfigPath = "UwbHighlight/UwbHighlightConfig";
+        // BUFF 横幅复用 FirstKill 壳，运行时把 KillText 换成 BuffImage（对齐 SCU BuffCaptured）
 
         const int TopmostSortingOrder = 10000;
         const float BusyTimeoutSeconds = 8f;
@@ -39,6 +41,7 @@ namespace LetsPiu.UI
 
         UwbHighlightConfig m_Config;
         ScoreCardFightFirstKillBanner m_Banner;
+        ScoreCardFightBuffCapturedBanner m_BuffBanner;
         GameObject m_ActiveEffect;
         float m_BusyUntil;
         int m_Generation;
@@ -86,6 +89,7 @@ namespace LetsPiu.UI
         {
             CancelEffect();
             m_Banner?.Hide();
+            m_BuffBanner?.Hide();
             if (Current == this)
                 Current = null;
         }
@@ -98,6 +102,7 @@ namespace LetsPiu.UI
             EnsureBanner();
             if (m_Banner != null)
             {
+                m_BuffBanner?.Hide();
                 m_Banner.transform.SetAsLastSibling();
                 m_Banner.ShowFirstBlood(killer);
             }
@@ -178,11 +183,35 @@ namespace LetsPiu.UI
             ShowStatusBanner(b => b.ShowMatchEnd());
         }
 
+        public void ShowLastKill(string killerName, string victimName)
+        {
+            ShowStatusBanner(b => b.ShowLastKill(killerName, victimName));
+        }
+
+        public void ShowBuffCaptured(ScoreCardPlayer player, bool isRed)
+        {
+            if (player == null)
+                return;
+            EnsureBuffBanner();
+            if (m_BuffBanner == null)
+                return;
+            m_Banner?.Hide();
+            m_BuffBanner.transform.SetAsLastSibling();
+            m_BuffBanner.ShowBuffCaptured(player, isRed);
+        }
+
+        public void HideBanner()
+        {
+            m_Banner?.Hide();
+            m_BuffBanner?.Hide();
+        }
+
         void ShowStatusBanner(Action<ScoreCardFightFirstKillBanner> show)
         {
             EnsureBanner();
             if (m_Banner == null)
                 return;
+            m_BuffBanner?.Hide();
             m_Banner.transform.SetAsLastSibling();
             show(m_Banner);
         }
@@ -316,6 +345,7 @@ namespace LetsPiu.UI
             }
             CancelEffect();
             m_Banner?.Hide();
+            m_BuffBanner?.Hide();
         }
 
         UwbHighlightConfig Config
@@ -348,6 +378,53 @@ namespace LetsPiu.UI
             m_Banner = go.AddComponent<ScoreCardFightFirstKillBanner>();
             var canvas = GetComponentInParent<Canvas>();
             m_Banner.SetEffectOrder(canvas != null ? canvas.sortingOrder + 5 : 130);
+        }
+
+        void EnsureBuffBanner()
+        {
+            if (m_BuffBanner != null)
+                return;
+
+            var prefab = Resources.Load<GameObject>(BannerPath);
+            if (prefab == null)
+            {
+                Debug.LogWarning("[UwbHighlight] 缺少横幅壳预制体 " + BannerPath);
+                return;
+            }
+
+            var go = Instantiate(prefab, transform, false);
+            go.name = "BuffCaptured";
+            var rt = (RectTransform)go.transform;
+            rt.anchoredPosition = bannerAnchoredPosition;
+            // SCU BuffImage 本身还有 0.6 缩放；横幅整体与首杀同缩放，图略放大一点更接近观感
+            rt.localScale = Vector3.one * bannerScale;
+
+            // FirstKill 壳上的 KillText 换成 BuffImage（SCU BuffCaptured 结构；不能同物体挂两个 Graphic）
+            var kill = go.transform.Find("KillText");
+            if (kill != null)
+            {
+                int sibling = kill.GetSiblingIndex();
+                UnityEngine.Object.Destroy(kill.gameObject);
+                var buffGo = new GameObject("BuffImage", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+                buffGo.layer = go.layer;
+                buffGo.transform.SetParent(go.transform, false);
+                buffGo.transform.SetSiblingIndex(sibling);
+                var krt = (RectTransform)buffGo.transform;
+                krt.anchorMin = krt.anchorMax = new Vector2(0.5f, 0.5f);
+                krt.pivot = new Vector2(0.5f, 0.5f);
+                krt.anchoredPosition = Vector2.zero;
+                // 对齐 SCU：500×372，本地再缩 0.6
+                krt.sizeDelta = new Vector2(500f, 372f);
+                krt.localScale = Vector3.one * 0.6f;
+                var img = buffGo.GetComponent<Image>();
+                img.raycastTarget = false;
+                img.preserveAspect = true;
+                img.color = Color.white;
+            }
+
+            m_BuffBanner = go.AddComponent<ScoreCardFightBuffCapturedBanner>();
+            var canvas = GetComponentInParent<Canvas>();
+            m_BuffBanner.SetEffectOrder(canvas != null ? canvas.sortingOrder + 5 : 130);
         }
 
         void PlayEffect(GameObject prefab, ScoreCardPlayer killer, ScoreCardPlayer victim)
@@ -411,15 +488,14 @@ namespace LetsPiu.UI
             Destroy(go);
         }
 
-        // 按父节点缩放换算成固定的世界大小，对到横幅所在位置（HUD 顶部居中、比分条下方）。
+        // 按父节点缩放换算成固定世界大小；放到屏幕正中（对齐 SCU topEffectRoot），避免与顶部横幅重叠。
         void PlaceEffect(GameObject go)
         {
             float parentScale = transform.lossyScale.x;
             go.transform.localScale = Vector3.one * (parentScale > 0.0001f ? effectWorldScale / parentScale : effectWorldScale);
 
-            var anchor = m_Banner != null ? m_Banner.transform : transform;
-            Vector3 pos = anchor.position;
-            go.transform.position = pos;
+            // HighlightHost 全屏铺满、pivot 居中，localPosition=0 即屏幕中央
+            go.transform.localPosition = Vector3.zero;
             go.transform.SetAsLastSibling();
         }
 

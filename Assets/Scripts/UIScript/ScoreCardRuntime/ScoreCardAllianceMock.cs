@@ -16,9 +16,11 @@ namespace LetsPiu.UI.ScoreCardRuntime
     public class ScoreCardAllianceMock : MonoBehaviour, IScoreCardModeMock
     {
         const string LogTag = "ScoreCardAllianceMock";
-        const int TeamCount = 5;
-        const int PerTeam = 8;
-        const int Roster = TeamCount * PerTeam;
+        /// <summary>调试用：改队伍数（2~5）看底栏分栏；总人数约 40，每队平分。</summary>
+        public static int DebugTeamCount = 5;
+        static int TeamCount => Mathf.Clamp(DebugTeamCount, 2, 5);
+        static int PerTeam => 40 / TeamCount;
+        static int Roster => TeamCount * PerTeam;
         const int MaxHp = 100;
         const int MatchDurationMin = 5;
         const float PreMatchWaitSec = 15f;
@@ -31,11 +33,11 @@ namespace LetsPiu.UI.ScoreCardRuntime
         bool _running;
         CancellationTokenSource _cts;
         long _matchStartMs;
-        readonly int[] _blood = new int[Roster + 1];
-        readonly int[] _kills = new int[Roster + 1];
-        readonly int[] _deaths = new int[Roster + 1];
-        readonly float[] _reviveAt = new float[Roster + 1];
-        readonly int[] _teamScore = new int[TeamCount];
+        readonly int[] _blood = new int[41];
+        readonly int[] _kills = new int[41];
+        readonly int[] _deaths = new int[41];
+        readonly float[] _reviveAt = new float[41];
+        readonly int[] _teamScore = new int[8];
 
         public string ModeType => ScoreCardGameMode.Alliance;
         public string DisplayName => "联盟对战";

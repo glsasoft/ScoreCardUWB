@@ -769,9 +769,45 @@ namespace LetsPiu.Character.Uwb
                 _mockFixedTagCount = count;
             if (!enableUwb || !isActiveAndEnabled || sourceMode != UwbSourceMode.Mock)
                 return;
+            // 人数未变时不重建 Transport，但仍要清掉联盟遗留的「仅 teamType0=红」绑定，
+            // 否则积分 Mock 的 CollectLiveTeams 会读到红 8 / 蓝 32。
             if (same)
+            {
+                NormalizeMockTagTeamsEven();
                 return;
+            }
+
             RestartMockTransportOnly();
+        }
+
+        /// <summary>
+        /// 把 TagRegistry 与场上小人按 playerId 奇偶均分红蓝（与自动绑定一致）。
+        /// 联盟名册曾把 teamType 1~4 全绑成蓝，切回两队模式且人数不变时必须纠正。
+        /// </summary>
+        public void NormalizeMockTagTeamsEven()
+        {
+            if (tagRegistry != null)
+            {
+                for (int i = 0; i < tagRegistry.bindings.Count; i++)
+                {
+                    UwbTagRegistry.Binding b = tagRegistry.bindings[i];
+                    if (b == null || b.playerId <= 0)
+                        continue;
+                    b.team = b.playerId % 2;
+                }
+            }
+
+            if (sync == null)
+                return;
+            var views = new System.Collections.Generic.List<VenuePlayerView>(64);
+            sync.CollectViews(views);
+            for (int i = 0; i < views.Count; i++)
+            {
+                VenuePlayerView v = views[i];
+                if (v == null)
+                    continue;
+                v.SetIdentity(v.DisplayName, v.Id % 2);
+            }
         }
 
         void RestartMockTransportOnly()

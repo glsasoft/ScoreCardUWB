@@ -54,6 +54,8 @@ namespace LetsPiu.Character
 
         bool m_LocationLost;
 
+        public bool LocationLost => m_LocationLost;
+
         /// <summary>定位暂失虚化；恢复定位时关掉。</summary>
         public void SetLocationLost(bool lost)
         {

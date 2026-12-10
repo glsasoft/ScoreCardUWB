@@ -47,11 +47,15 @@ namespace LetsPiu.UI
 
         UwbHudRosterMode m_Mode = UwbHudRosterMode.Ten;
         bool m_UnifiedActive;
+        bool m_AllianceActive;
+        // 联盟对战每队上方留给「队伍 · 存活 N/M」小字的高度（画布单位），行与行之间同样拉开
+        const float AllianceLabelBand = 4f;
         int m_LayoutRows = 1;
         float m_LayoutStep;
         float m_LayoutCardW;
         float m_LayoutRowStep;
         readonly List<UnifiedEntry> m_UnifiedEntries = new List<UnifiedEntry>();
+        readonly UwbTeamAliveBadges m_AliveBadges = new UwbTeamAliveBadges();
         bool m_ModeLocked;
         const float CardGap = 3f;
         const float UnifiedCardGap = 9f;
@@ -571,6 +575,7 @@ namespace LetsPiu.UI
                     player.hasRedBuff = false;
                     player.hasBlueBuff = false;
                 }
+                player.locationLost = view.LocationLost;
                 player.headWorld = view.HeadWorldPosition;
                 player.avatar = UwbHudData.GetAvatar(view.Id);
                 if (UwbHudData.TryGetStats(view.Id, out UwbHudData.PlayerStats stats))
@@ -614,9 +619,12 @@ namespace LetsPiu.UI
 
             string modeType = ScoreCardModeRegistry.Current.modeType;
             bool unified = modeType == ScoreCardGameMode.Alliance || modeType == ScoreCardGameMode.SpeedShooting;
-            if (unified != m_UnifiedActive)
+            bool alliance = modeType == ScoreCardGameMode.Alliance;
+            if (unified != m_UnifiedActive || alliance != m_AllianceActive)
             {
                 m_UnifiedActive = unified;
+                m_AllianceActive = alliance;
+                ApplyAllianceBarHeight(alliance);
                 if (!unified)
                 {
                     ClearCardOverrides(redCards);
@@ -629,12 +637,23 @@ namespace LetsPiu.UI
 
             if (unified)
             {
-                RefreshUnifiedCards(modeType == ScoreCardGameMode.SpeedShooting, slots);
+                bool range = modeType == ScoreCardGameMode.SpeedShooting;
+                if (range)
+                {
+                    RefreshUnifiedCards(true, slots);
+                    m_AliveBadges.Hide();
+                }
+                else
+                {
+                    RefreshAllianceColumns(slots);
+                }
+
                 return;
             }
 
             FillCards(redCards, m_Red, slots);
             FillCards(blueCards, m_Blue, slots);
+            m_AliveBadges.Refresh(redCards, blueCards, m_Players.Values, 0, null);
         }
 
         sealed class UnifiedEntry
@@ -728,6 +747,176 @@ namespace LetsPiu.UI
                     item.SetOverride(null, e.hud.IsDead ? 0.5f : 1f, c);
                 }
             }
+        }
+
+        const float AllianceSectionGap = 16f;
+        // 联盟底栏可用宽度（底栏背景约 1900，左右各留边框）与向下多用的高度
+        const float AllianceUsableWidth = 1840f;
+        const float AllianceExtraDown = 10f;
+        // 联盟底栏背景向上加高，给两行大一点的卡片和队伍角标
+        const float AllianceBarExtraUp = 44f;
+        const float AllianceCardGap = 6f;
+        float m_BarBaseHeight;
+        const float AllianceMinCardWidth = 60f;
+        int m_AllianceLayoutKey = -1;
+
+        /// <summary>
+        /// 联盟对战底栏：每支队伍各占一栏（2~5 队平分底栏宽度），栏内按最大队伍人数决定单行或双行，
+        /// 每队剩余人数固定贴在本队一栏的左上角。
+        /// </summary>
+        // 联盟对战底栏背景（Bg + Frame）向上加高，离开联盟时还原
+        void ApplyAllianceBarHeight(bool alliance)
+        {
+            UwbPlayerCardItem card = GetCard(redCards, 0);
+            Transform bar = card != null ? card.transform.parent : null;
+            if (bar == null)
+                return;
+            foreach (string childName in new[] { "Bg", "Frame" })
+            {
+                var rt = bar.Find(childName) as RectTransform;
+                if (rt == null)
+                    continue;
+                if (m_BarBaseHeight <= 0f)
+                    m_BarBaseHeight = rt.sizeDelta.y;
+                Vector2 size = rt.sizeDelta;
+                size.y = m_BarBaseHeight + (alliance ? AllianceBarExtraUp : 0f);
+                rt.sizeDelta = size;
+            }
+        }
+
+        void RefreshAllianceColumns(int slots)
+        {
+            ScoreCardMatchData match = ScoreCardMatchDataHub.Current;
+            m_UnifiedEntries.Clear();
+            foreach (UwbHudPlayer hud in m_Players.Values)
+            {
+                ScoreCardPlayer sc = ScoreCardPlayerMergeUtil.FindPlayer(match, hud.number);
+                int team = 0;
+                if (sc != null && int.TryParse(sc.teamType, out int t))
+                    team = t;
+                m_UnifiedEntries.Add(new UnifiedEntry { hud = hud, card = sc, sortKey = team * 1000 + hud.number });
+            }
+
+            m_UnifiedEntries.Sort((a, b) => a.sortKey.CompareTo(b.sortKey));
+            int capacity = slots * 2;
+            int n = Mathf.Min(m_UnifiedEntries.Count, capacity);
+            m_AliveBadges.BeginCollect();
+
+            // 统计队伍数与最大队伍人数
+            int teamCount = 0;
+            int maxTeam = 0;
+            int run = 0;
+            int lastTeam = int.MinValue;
+            for (int i = 0; i < n; i++)
+            {
+                int team = m_UnifiedEntries[i].sortKey / 1000;
+                if (team != lastTeam)
+                {
+                    teamCount++;
+                    lastTeam = team;
+                    run = 0;
+                }
+
+                run++;
+                if (run > maxTeam)
+                    maxTeam = run;
+            }
+
+            UwbPlayerCardItem refCard = GetCard(redCards, 0);
+            if (n == 0 || teamCount == 0 || refCard == null)
+            {
+                for (int i = 0; i < capacity; i++)
+                {
+                    UwbPlayerCardItem it = i < slots ? GetCard(redCards, i) : GetCard(blueCards, i - slots);
+                    if (it != null)
+                        it.gameObject.SetActive(false);
+                }
+
+                m_AliveBadges.ApplyAlliance(null);
+                return;
+            }
+
+            float scaleX = m_BaseScale.x;
+            float scaleY = m_BaseScale.y;
+            float usableW = AllianceUsableWidth;
+            float gap = AllianceCardGap;
+            float sectionW = (usableW - (teamCount - 1) * AllianceSectionGap) / teamCount;
+
+            int rows = 1;
+            int cols = maxTeam;
+            float cardVisW = (sectionW - (cols - 1) * gap) / cols;
+            if (cardVisW < AllianceMinCardWidth && maxTeam > 1)
+            {
+                rows = 2;
+                cols = Mathf.CeilToInt(maxTeam / 2f);
+                cardVisW = (sectionW - (cols - 1) * gap) / cols;
+            }
+
+            // 角标只在每队第一行上方，行间不用留空；整体向下多用一点高度
+            float totalVisH = m_BaseCardH * scaleY + AllianceExtraDown + AllianceBarExtraUp - AllianceLabelBand;
+            float cardH = (rows == 1 ? totalVisH : (totalVisH - gap) * 0.5f) / scaleY;
+            float cardW = cardVisW / scaleX;
+            float step = cardVisW + gap;
+            float rowStep = cardH * scaleY + gap;
+
+            int key = teamCount * 10000 + rows * 1000 + cols * 10 + (int)m_Mode;
+            bool relayout = key != m_AllianceLayoutKey;
+            m_AllianceLayoutKey = key;
+
+            float centerX = 0f;
+            if (refCard.Rect.parent is RectTransform parentRt)
+                centerX = (0.5f - refCard.Rect.anchorMin.x) * parentRt.rect.width;
+            float left = centerX - usableW * 0.5f;
+
+            int idx = 0;
+            int sectionIdx = -1;
+            lastTeam = int.MinValue;
+            int inTeam = 0;
+            for (int i = 0; i < capacity; i++)
+            {
+                UwbPlayerCardItem item = i < slots ? GetCard(redCards, i) : GetCard(blueCards, i - slots);
+                if (item == null)
+                    continue;
+                if (i >= n)
+                {
+                    item.ClearOverride();
+                    item.gameObject.SetActive(false);
+                    continue;
+                }
+
+                UnifiedEntry e = m_UnifiedEntries[i];
+                int team = e.sortKey / 1000;
+                if (team != lastTeam)
+                {
+                    lastTeam = team;
+                    sectionIdx++;
+                    inTeam = 0;
+                }
+
+                int row = inTeam / cols;
+                int col = inTeam % cols;
+                inTeam++;
+
+                RectTransform rt = item.Rect;
+                if (relayout)
+                {
+                    rt.localScale = m_BaseScale;
+                    rt.sizeDelta = new Vector2(cardW, cardH);
+                    item.ApplyRosterDensity(m_Mode, false, cardW, cardH);
+                }
+
+                rt.anchoredPosition = new Vector2(
+                    left + sectionIdx * (sectionW + AllianceSectionGap) + col * step,
+                    m_RedOrigin.y - AllianceExtraDown + (rows - 1 - row) * rowStep);
+
+                item.Apply(e.hud);
+                Color c = LetsPiu.UI.ScoreCardCommon.AllianceTeamUtil.TeamColor(team);
+                item.SetOverride(null, e.hud.IsDead ? 0.5f : 1f, c);
+                m_AliveBadges.Collect(team, e.hud.IsDead, item);
+                idx++;
+            }
+
+            m_AliveBadges.ApplyAlliance(refCard.transform.parent);
         }
 
         static UwbPlayerCardItem GetCard(UwbPlayerCardItem[] cards, int index)
@@ -859,6 +1048,7 @@ namespace LetsPiu.UI
             if (!m_BaselineReady)
                 return;
 
+            m_AllianceLayoutKey = -1;
             int slots = UwbHudRosterModeUtil.SlotsPerTeam(mode);
             EnsureTeamCards(ref redCards, slots, true);
             EnsureTeamCards(ref blueCards, slots, false);
@@ -871,12 +1061,13 @@ namespace LetsPiu.UI
             float rowStep = 0f;
             float visualW = m_BaseCardW * m_BaseScale.x;
             float visualH = m_BaseCardH * m_BaseScale.y;
+            float band = m_AllianceActive ? AllianceLabelBand : 0f;
             if (mode == UwbHudRosterMode.Ten)
             {
                 cols = 5;
                 rows = 1;
                 cardW = m_BaseCardW;
-                cardH = m_BaseCardH;
+                cardH = m_BaseCardH - band / m_BaseScale.y;
                 step = m_BaseStep;
             }
             else
@@ -889,8 +1080,10 @@ namespace LetsPiu.UI
                 float gap = m_UnifiedActive ? UnifiedCardGap : CardGap;
                 step = (totalW + CardGap) / cols;
                 cardW = (step - gap) / m_BaseScale.x;
-                cardH = rows == 1 ? m_BaseCardH : (m_BaseCardH - gap / m_BaseScale.y) * 0.5f;
-                rowStep = cardH * m_BaseScale.y + gap;
+                cardH = rows == 1
+                    ? m_BaseCardH - band / m_BaseScale.y
+                    : (m_BaseCardH - (gap + 2f * band) / m_BaseScale.y) * 0.5f;
+                rowStep = cardH * m_BaseScale.y + gap + band;
             }
 
             m_LayoutRows = rows;
@@ -985,6 +1178,17 @@ namespace LetsPiu.UI
                 else
                     cards[i].gameObject.SetActive(false);
             }
+        }
+
+        /// <summary>标牌旁飘「获得增伤／回复」；找不到标牌返回 false。</summary>
+        public bool TryShowBuffGainTip(int playerId, bool isRed)
+        {
+            if (playerId <= 0)
+                return false;
+            if (!m_Tags.TryGetValue(playerId, out UwbPlayerTagItem tag) || tag == null)
+                return false;
+            tag.ShowBuffGainTip(isRed);
+            return true;
         }
 
         void RefreshTags()

@@ -21,6 +21,9 @@ namespace LetsPiu.Character.Uwb
         [Header("Attack / Tower")]
         public GameObject townBulletRed;
         public GameObject townBulletBlue;
+        [Tooltip("基地防御开火时炮口短闪（MF06）")]
+        public GameObject townShotRed;
+        public GameObject townShotBlue;
 
         [Header("Buff")]
         public GameObject buffRed;
@@ -63,6 +66,10 @@ namespace LetsPiu.Character.Uwb
                     return townBulletRed;
                 case "Attack/Tower/VFX_UWB_2.5DView_Town_Bullet_Blue":
                     return townBulletBlue;
+                case "Attack/Tower/VFX_UWB_2.5DView_Town_PowerUp_Shot_Red":
+                    return townShotRed;
+                case "Attack/Tower/VFX_UWB_2.5DView_Town_PowerUp_Shot_Blue":
+                    return townShotBlue;
                 case "Buff/VFX_UWB_2.5DView_BUFF_Redbuff":
                     return buffRed;
                 case "Buff/VFX_UWB_2.5DView_BUFF_Bluebuff":

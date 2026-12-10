@@ -35,9 +35,33 @@ namespace LetsPiu.UI.ScoreCardRuntime
         // 收到的消息先排队，到展示时刻再统一处理：血量、比分、击杀数、特效在同一帧更新，且与位置回放对齐
         readonly Queue<Pending> m_Pending = new Queue<Pending>(32);
 
+        // 战况同步中：MQTT 断开或长时间无 ScoreCard 消息 → 冻结场上人物 + 「战况同步中」遮罩；
+        // 重连后 m_AwaitSnapshot，先等 S4/REFRESH_DATA/BEGIN_PLAY（或阶段重置）再恢复，暂存的旧命中整批丢弃。
+        const float SyncSilenceSec = 12f;
+        const int HeldCap = 256;
+        readonly Queue<ScoreCardCommand> m_HeldUntilSnapshot = new Queue<ScoreCardCommand>(64);
+        bool m_Syncing;
+        bool m_AwaitSnapshot;
+        bool m_HasScoreCardTraffic;
+        float m_LastScoreCardUnscaled = -999f;
+        MqttConnector.MqttConnectState m_LastMqttState = MqttConnector.MqttConnectState.NotConnect;
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Bootstrap()
         {
+            LetsPiu.Character.Uwb.UwbRosterHooks.CollectRoster =
+                dst => CollectRosterPlayers(ScoreCardMatchDataHub.Current, dst);
+            LetsPiu.Character.Uwb.UwbRosterHooks.ForceSyncLost = () => Current?.DebugForceSyncLost();
+            LetsPiu.Character.Uwb.UwbRosterHooks.ClearSyncLost = () => Current?.DebugClearSyncLost();
+            LetsPiu.Character.Uwb.UwbRosterHooks.SyncStatusText = () =>
+            {
+                var rt = Current;
+                if (rt == null)
+                    return "MatchRuntime 未就绪";
+                return rt.IsSyncing
+                    ? $"同步中 awaitSnapshot={rt.IsAwaitingSnapshot} held={rt.HeldUntilSnapshotCount}"
+                    : "正常";
+            };
             if (Current != null)
                 return;
             var host = new GameObject(HostName);
@@ -65,6 +89,8 @@ namespace LetsPiu.UI.ScoreCardRuntime
         void OnDisable()
         {
             m_Pending.Clear();
+            m_HeldUntilSnapshot.Clear();
+            EndSyncing(hideOverlay: true);
             CombatCue -= OnCombatCue;
             EventManager.Instance.RemoveEvent<ScoreCardCommand>(EventMsg.ScoreCardCommandEvent, OnCommand);
             if (Current == this)
@@ -73,9 +99,15 @@ namespace LetsPiu.UI.ScoreCardRuntime
 
         void Update()
         {
+            TickSyncState();
+
             double now = Time.timeAsDouble;
-            while (m_Pending.Count > 0 && m_Pending.Peek().due <= now)
-                Dispatch(m_Pending.Dequeue().cmd);
+            // 等快照期间不派发延迟队列里的旧事件（进入同步时已清空；这里再防一手）
+            if (!m_AwaitSnapshot)
+            {
+                while (m_Pending.Count > 0 && m_Pending.Peek().due <= now)
+                    Dispatch(m_Pending.Dequeue().cmd);
+            }
 
             var match = ScoreCardMatchDataHub.Current;
             // 倒计时 / 复活秒数按时间轴每帧刷新；MQTT 事件稀疏时否则会卡住。
@@ -107,6 +139,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 case ScoreCardCombatCueType.ShootKill:
                     UwbSfxPlayer.PlayShootAndHit();
                     break;
+                case ScoreCardCombatCueType.TowerHit:
                 case ScoreCardCombatCueType.TowerKill:
                     UwbSfxPlayer.Play(UwbSfxPlayer.Id.Au04Hit);
                     break;
@@ -123,10 +156,136 @@ namespace LetsPiu.UI.ScoreCardRuntime
             }
         }
 
+        /// <summary>设置页/调试：强制进入「战况同步中」，之后需快照（或点解除）才恢复。</summary>
+        public void DebugForceSyncLost()
+        {
+            EnterSyncing("debug");
+        }
+
+        /// <summary>设置页/调试：丢弃暂存并解除同步遮罩（不模拟服务端快照）。</summary>
+        public void DebugClearSyncLost()
+        {
+            m_HeldUntilSnapshot.Clear();
+            m_AwaitSnapshot = false;
+            EndSyncing(hideOverlay: true);
+            m_LastScoreCardUnscaled = Time.unscaledTime;
+        }
+
+        public bool IsSyncing => m_Syncing;
+        public bool IsAwaitingSnapshot => m_AwaitSnapshot;
+        public int HeldUntilSnapshotCount => m_HeldUntilSnapshot.Count;
+
+        void TickSyncState()
+        {
+            // Mock 数据是本机注入的，没有真实断流；只允许设置页手动触发
+            var uwb = LetsPiu.Character.Uwb.UwbRuntime.Current;
+            if (uwb != null && uwb.ActiveMode == LetsPiu.Character.Uwb.UwbSourceMode.Mock)
+            {
+                m_LastScoreCardUnscaled = Time.unscaledTime;
+                return;
+            }
+
+            var mqtt = MqttConnector.Instance;
+            if (mqtt != null)
+            {
+                var state = mqtt.GetConnectState();
+                if (state != m_LastMqttState)
+                {
+                    if (state == MqttConnector.MqttConnectState.Disconnected
+                        && m_LastMqttState == MqttConnector.MqttConnectState.Connected)
+                        EnterSyncing("mqtt-disconnect");
+                    // 重连成功仍保持同步中，直到快照；仅确保 Await 标志
+                    if (state == MqttConnector.MqttConnectState.Connected
+                        && m_Syncing)
+                        m_AwaitSnapshot = true;
+                    m_LastMqttState = state;
+                }
+            }
+
+            if (m_Syncing || !m_HasScoreCardTraffic)
+                return;
+
+            // 比赛进行中长时间无 ScoreCard 消息：也视为数据中断（MQTT 假连、静默断流）
+            if (!UwbHudData.IsPreMatchWait
+                && Time.unscaledTime - m_LastScoreCardUnscaled >= SyncSilenceSec)
+                EnterSyncing("silence");
+        }
+
+        void EnterSyncing(string reason)
+        {
+            if (!m_Syncing)
+                Debug.Log($"[ScoreCardMatchRuntime] 进入战况同步中 reason={reason}");
+            m_Syncing = true;
+            m_AwaitSnapshot = true;
+            m_Pending.Clear();
+            // 已暂存的继续攒着，等快照时一并丢掉
+            if (VenuePlayerSync.Current != null)
+                VenuePlayerSync.Current.FreezePresentation = true;
+            var overlay = UwbSyncOverlay.EnsureOnHud();
+            overlay?.SetVisible(true);
+        }
+
+        void EndSyncing(bool hideOverlay)
+        {
+            if (m_Syncing)
+                Debug.Log("[ScoreCardMatchRuntime] 解除战况同步中");
+            m_Syncing = false;
+            m_AwaitSnapshot = false;
+            m_HeldUntilSnapshot.Clear();
+            if (VenuePlayerSync.Current != null)
+                VenuePlayerSync.Current.FreezePresentation = false;
+            if (hideOverlay)
+                UwbSyncOverlay.Current?.SetVisible(false);
+        }
+
+        static bool IsSyncResolvingSnapshot(string sub)
+        {
+            if (string.IsNullOrEmpty(sub))
+                return false;
+            if (string.Equals(sub, ScoreCardSubCode.S4, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(sub, ScoreCardSubCode.BeginPlay, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(sub, ScoreCardSubCode.RefreshData, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(sub, ScoreCardSubCode.EndPlay, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(sub, ScoreCardSubCode.S5_1, StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (UwbPreMatchWaitPanel.IsPreMatchSubCode(sub)
+                || UwbPreMatchWaitPanel.IsLeavePreMatchSubCode(sub))
+                return true;
+            // S5～S8 比赛结束阶段
+            return sub.Length >= 2 && (sub[0] == 'S' || sub[0] == 's') && sub[1] >= '5' && sub[1] <= '8';
+        }
+
         void OnCommand(ScoreCardCommand cmd)
         {
             if (cmd == null || string.IsNullOrEmpty(cmd.subCode))
                 return;
+
+            m_LastScoreCardUnscaled = Time.unscaledTime;
+            m_HasScoreCardTraffic = true;
+
+            // 重连后先等完整快照：期间战斗事件只暂存，拿到快照后整批丢弃（旧命中不补播）
+            if (m_AwaitSnapshot)
+            {
+                if (IsSyncResolvingSnapshot(cmd.subCode))
+                {
+                    m_Pending.Clear();
+                    m_HeldUntilSnapshot.Clear();
+                    m_AwaitSnapshot = false;
+                    // 快照尽快落地，不再叠播放延迟
+                    m_Pending.Enqueue(new Pending { due = Time.timeAsDouble, cmd = cmd });
+                    // 待开始页等不走本类 ApplyFullMatch 的阶段消息：立刻解除遮罩
+                    if (UwbPreMatchWaitPanel.IsPreMatchSubCode(cmd.subCode)
+                        || UwbPreMatchWaitPanel.IsLeavePreMatchSubCode(cmd.subCode))
+                        EndSyncing(hideOverlay: true);
+                }
+                else
+                {
+                    m_HeldUntilSnapshot.Enqueue(cmd);
+                    if (m_HeldUntilSnapshot.Count > HeldCap)
+                        m_HeldUntilSnapshot.Dequeue();
+                }
+                return;
+            }
 
             // 与位置回放用同一个延迟（含纠偏带来的额外延迟），事件和人物位置才对得上
             var sync = VenuePlayerSync.Current;
@@ -178,6 +337,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 // 竞速靶场的开始横幅跟每位玩家的 TURN_BEGIN 走
                 if (!isRefresh && !IsSpeedShooting)
                     UwbHighlightHost.EnsureOnHud()?.ShowMatchStart();
+                EndSyncing(hideOverlay: true);
                 return;
             }
 
@@ -212,6 +372,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 }
 
                 m_ReturnRoutine = StartCoroutine(ReturnToPreMatchRoutine());
+                EndSyncing(hideOverlay: true);
                 return;
             }
 
@@ -341,10 +502,19 @@ namespace LetsPiu.UI.ScoreCardRuntime
             SyncCombatFromMatch(match, playHpFx: false);
             SyncHudFromMatch(match);
 
-            int shooterId = shoot.shooter != null ? shoot.shooter.ResolvePlayerId() : 0;
             int victimId = shoot.victim != null ? shoot.victim.ResolvePlayerId() : 0;
             bool kill = string.Equals(shoot.type, ScoreCardShootEventType.Kill, StringComparison.OrdinalIgnoreCase)
                         || (shoot.victim != null && shoot.victim.blood.HasValue && shoot.victim.blood.Value <= 0);
+
+            // 防御靶灯击中：只发 TowerHit（大炮转向+开火）；致死时服务端还会再发 TOWER_KILL 负责倒地与击杀条
+            if (shoot.IsTargetLightHit)
+            {
+                if (shoot.IsDefenseLightHit && victimId > 0)
+                    Emit(ScoreCardCombatCueType.TowerHit, 0, victimId, TeamOf(match, victimId));
+                return;
+            }
+
+            int shooterId = shoot.shooter != null ? shoot.shooter.ResolvePlayerId() : 0;
             if (kill)
                 UwbLastKillRecorder.RecordKill(shooterId, victimId);
             else
@@ -508,6 +678,13 @@ namespace LetsPiu.UI.ScoreCardRuntime
 
             // venueTeam：1=红 0=蓝
             Emit(isRed ? ScoreCardCombatCueType.BuffRed : ScoreCardCombatCueType.BuffBlue, id, 0, isRed ? 1 : 0);
+
+            // 全屏横幅（与首杀同款）+ 标牌旁局部飘字
+            var displayPlayer = ScoreCardPlayerMergeUtil.FindPlayer(match, id);
+            if (displayPlayer != null)
+                UwbHighlightHost.EnsureOnHud()?.ShowBuffCaptured(displayPlayer, isRed);
+            var hud = UnityEngine.Object.FindObjectOfType<UwbGameHudPanel>(true);
+            hud?.TryShowBuffGainTip(id, isRed);
         }
 
         static void EnsurePlayerBuffList(ScoreCardMatchData match, int playerId, bool isRed)
@@ -696,22 +873,64 @@ namespace LetsPiu.UI.ScoreCardRuntime
             s_ViewBuf.Clear();
             sync.CollectViews(s_ViewBuf);
             for (int i = 0; i < s_ViewBuf.Count; i++)
-                s_ViewBuf[i].SetColorOverride(null);
+            {
+                VenuePlayerView view = s_ViewBuf[i];
+                if (view == null)
+                    continue;
+                view.SetColorOverride(null);
+                // 离开联盟时按编号均分二元队别，避免底栏仍按「红8/蓝32」排布
+                view.SetIdentity(view.DisplayName, view.Id % 2);
+            }
+
+            LetsPiu.Character.Uwb.UwbRuntime.Current?.NormalizeMockTagTeamsEven();
         }
 
         static readonly List<VenuePlayerView> s_ViewBuf = new List<VenuePlayerView>(64);
 
-        static void AppendRosterPlayers(List<ScoreCardPlayer> source, List<VenueRosterEntry> dst)
+        /// <summary>当前场次名册里的全部玩家（playerList，没有则按各队列表合并），设置页的标签绑定表用。</summary>
+        public static void CollectRosterPlayers(ScoreCardMatchData match, List<ScoreCardPlayer> dst)
+        {
+            dst.Clear();
+            if (match == null)
+                return;
+            match.SyncTeamListAliases();
+            AddPlayers(match.playerList, dst);
+            if (dst.Count > 0)
+                return;
+            AddPlayers(match.team1List ?? match.redTeamList, dst);
+            AddPlayers(match.team2List ?? match.blueTeamList, dst);
+            AddPlayers(match.team3List ?? match.greenTeamList, dst);
+            AddPlayers(match.team4List ?? match.yellowTeamList, dst);
+            AddPlayers(match.team5List ?? match.purpleTeamList, dst);
+        }
+
+        static void AddPlayers(List<ScoreCardPlayer> source, List<ScoreCardPlayer> dst)
         {
             if (source == null)
                 return;
             for (int i = 0; i < source.Count; i++)
             {
+                if (source[i] != null && source[i].id > 0)
+                    dst.Add(source[i]);
+            }
+        }
+
+        static void AppendRosterPlayers(List<ScoreCardPlayer> source, List<VenueRosterEntry> dst)
+        {
+            if (source == null)
+                return;
+            bool alliance = ScoreCardModeRegistry.Current.modeType == ScoreCardGameMode.Alliance;
+            for (int i = 0; i < source.Count; i++)
+            {
                 var p = source[i];
                 if (p == null || p.id <= 0)
                     continue;
-                // ScoreCard teamType 0=红 → venue 1；其余默认蓝 venue 0
-                int venueTeam = string.Equals(p.teamType, "0", StringComparison.Ordinal) ? 1 : 0;
+                // 两队模式：ScoreCard teamType 0=红 → venue 1，1=蓝 → venue 0。
+                // 联盟 2~5 队：绝不能把 teamType≠0 全打成蓝（否则红 8 / 蓝 32），
+                // 场馆二元队别按编号均分；多队颜色交给 ApplyAllianceTeamColors。
+                int venueTeam = alliance
+                    ? (p.id % 2)
+                    : (string.Equals(p.teamType, "0", StringComparison.Ordinal) ? 1 : 0);
                 if (!string.IsNullOrWhiteSpace(p.uwbCode))
                     LetsPiu.Character.Uwb.UwbRuntime.Current?.TagRegistry.Bind(p.uwbCode, p.id, venueTeam, p.customerName);
                 dst.Add(new VenueRosterEntry

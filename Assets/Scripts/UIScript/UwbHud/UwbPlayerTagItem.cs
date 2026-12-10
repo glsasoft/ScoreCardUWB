@@ -1,3 +1,4 @@
+using System.Collections;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -99,12 +100,105 @@ namespace LetsPiu.UI
                     buffIconBlue.SetActive(buff == 2);
             }
 
+            SetLocationLostTip(player.locationLost && !player.IsDead);
+
             bool dead = player.IsDead;
             if (m_Dead != dead || group.alpha == 0f)
             {
                 m_Dead = dead;
                 group.alpha = dead ? deadAlpha : 1f;
             }
+        }
+
+        TMP_Text m_LostTip;
+
+        // 定位暂失：标牌正上方的一行小字，没有设计图，沿用姓名字体，橙黄色醒目但不抢戏
+        void SetLocationLostTip(bool lost)
+        {
+            if (m_LostTip == null)
+            {
+                if (!lost)
+                    return;
+                var go = new GameObject("LocationLostTip", typeof(RectTransform));
+                go.transform.SetParent(transform, false);
+                m_LostTip = go.AddComponent<TextMeshProUGUI>();
+                m_LostTip.font = nameText.font;
+                m_LostTip.fontSharedMaterial = nameText.fontSharedMaterial;
+                m_LostTip.text = "定位暂失";
+                m_LostTip.fontSize = 20f;
+                m_LostTip.fontStyle = FontStyles.Bold;
+                m_LostTip.color = new Color(1f, 0.78f, 0.2f, 1f);
+                m_LostTip.alignment = TextAlignmentOptions.Center;
+                m_LostTip.raycastTarget = false;
+                m_LostTip.enableWordWrapping = false;
+                m_LostTip.overflowMode = TextOverflowModes.Overflow;
+                var rt = (RectTransform)go.transform;
+                rt.anchorMin = rt.anchorMax = new Vector2(0f, 1f);
+                rt.pivot = new Vector2(0.5f, 0f);
+                rt.sizeDelta = new Vector2(120f, 24f);
+            }
+
+            if (m_LostTip.gameObject.activeSelf != lost)
+                m_LostTip.gameObject.SetActive(lost);
+            if (lost)
+                ((RectTransform)m_LostTip.transform).anchoredPosition = new Vector2(Rect.sizeDelta.x * 0.5f, 2f);
+        }
+
+        TMP_Text m_BuffGainTip;
+        Coroutine m_BuffGainRoutine;
+
+        /// <summary>标牌旁短显「获得增伤／回复」，上浮淡出；无设计图，自拟。</summary>
+        public void ShowBuffGainTip(bool isRed)
+        {
+            if (nameText == null)
+                return;
+            if (m_BuffGainTip == null)
+            {
+                var go = new GameObject("BuffGainTip", typeof(RectTransform));
+                go.transform.SetParent(transform, false);
+                m_BuffGainTip = go.AddComponent<TextMeshProUGUI>();
+                m_BuffGainTip.font = nameText.font;
+                m_BuffGainTip.fontSharedMaterial = nameText.fontSharedMaterial;
+                m_BuffGainTip.fontSize = 22f;
+                m_BuffGainTip.fontStyle = FontStyles.Bold;
+                m_BuffGainTip.alignment = TextAlignmentOptions.Center;
+                m_BuffGainTip.raycastTarget = false;
+                m_BuffGainTip.enableWordWrapping = false;
+                m_BuffGainTip.overflowMode = TextOverflowModes.Overflow;
+                var rt = (RectTransform)go.transform;
+                rt.anchorMin = rt.anchorMax = new Vector2(0f, 1f);
+                rt.pivot = new Vector2(0.5f, 0f);
+                rt.sizeDelta = new Vector2(140f, 28f);
+            }
+
+            m_BuffGainTip.text = isRed ? "获得增伤" : "获得回复";
+            m_BuffGainTip.color = isRed
+                ? new Color(1f, 0.4f, 0.35f, 1f)
+                : new Color(0.4f, 0.8f, 1f, 1f);
+            m_BuffGainTip.gameObject.SetActive(true);
+            if (m_BuffGainRoutine != null)
+                StopCoroutine(m_BuffGainRoutine);
+            m_BuffGainRoutine = StartCoroutine(BuffGainTipRoutine());
+        }
+
+        IEnumerator BuffGainTipRoutine()
+        {
+            var rt = (RectTransform)m_BuffGainTip.transform;
+            float x = Rect.sizeDelta.x * 0.5f;
+            // 叠在「定位暂失」之上一点
+            float y0 = 26f;
+            float y1 = 56f;
+            for (float t = 0f; t < 1.2f; t += Time.unscaledDeltaTime)
+            {
+                float u = Mathf.Clamp01(t / 1.2f);
+                rt.anchoredPosition = new Vector2(x, Mathf.Lerp(y0, y1, u));
+                Color c = m_BuffGainTip.color;
+                c.a = u < 0.2f ? (u / 0.2f) : (u > 0.7f ? (1f - (u - 0.7f) / 0.3f) : 1f);
+                m_BuffGainTip.color = c;
+                yield return null;
+            }
+            m_BuffGainTip.gameObject.SetActive(false);
+            m_BuffGainRoutine = null;
         }
 
         void ApplyHp(int hp, int maxHp)

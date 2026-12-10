@@ -4,6 +4,8 @@ namespace LetsPiu.UI.ScoreCardRuntime
     {
         ShootHit,
         ShootKill,
+        /// <summary>防御靶灯击中（未击杀）：大炮转向+开火。</summary>
+        TowerHit,
         TowerKill,
         Revive,
         BuffRed,

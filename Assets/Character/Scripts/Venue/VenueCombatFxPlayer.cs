@@ -51,6 +51,26 @@ namespace LetsPiu.Character
 
             Current = this;
             EnsureCatalog();
+            EnsureCannonsIdle();
+        }
+
+        static void EnsureCannonsIdle()
+        {
+            foreach (string name in new[] { "Cannon_Red", "Cannon_Blue" })
+            {
+                GameObject cannon = GameObject.Find(name);
+                Transform skin = cannon != null ? cannon.transform.Find("Cannon_Skin") : null;
+                if (skin == null)
+                    continue;
+                if (skin.GetComponent<VenueCannonAim>() == null)
+                    skin.gameObject.AddComponent<VenueCannonAim>();
+                else
+                {
+                    var anim = skin.GetComponent<Animator>();
+                    if (anim != null && anim.isActiveAndEnabled)
+                        anim.Play("Cannon_Idle", 0, 0f);
+                }
+            }
         }
 
         void OnDestroy()
@@ -97,20 +117,13 @@ namespace LetsPiu.Character
                     });
                     ClearBuff(targetId);
                     break;
+                case "TowerHit":
+                    // 防御靶灯击中（未必要致死）：对侧大炮转向被击中小人后开火
+                    PlayTowerShot(venueTeam, targetId, lethal: false);
+                    break;
                 case "TowerKill":
-                    // venueTeam=受害者队伍：红受害者→蓝炮(右上)，蓝受害者→红炮(左下)
-                    bool blueCannon = venueTeam == 1;
-                    PlayAtCannon(blueCannon ? 0 : 1,
-                        blueCannon
-                            ? "Attack/Tower/VFX_UWB_2.5DView_Town_Bullet_Blue"
-                            : "Attack/Tower/VFX_UWB_2.5DView_Town_Bullet_Red");
-                    PlayAtPlayer(targetId,
-                        blueCannon
-                            ? "Attack/Man/VFX_UWB_2.5DView_Attack_Behit02"
-                            : "Attack/Man/VFX_UWB_2.5DView_Attack_Behit02_Red");
-                    PlayAtPlayer(targetId, "Attack/Man/VFX_UWB_2.5DView_Attack_Dead");
-                    TryToggleChild(targetId, "VFX_UWB_2.5DView_Attack_Dead", true);
-                    ClearBuff(targetId);
+                    // venueTeam=受害者队伍：红受害者→蓝炮，蓝受害者→红炮
+                    PlayTowerShot(venueTeam, targetId, lethal: true);
                     break;
                 case "Revive":
                     // 复活特效只在己方复活区地板上播，同队短时间内多人复活只播一次；玩家脚下什么都不播
@@ -395,6 +408,64 @@ namespace LetsPiu.Character
             go.transform.localScale = Vector3.one * zoneFxScale;
             go.SetActive(true);
             Destroy(go, FxLifetime);
+        }
+
+        readonly float[] _cannonLastFire = { -100f, -100f };
+        const float CannonFireDedupSec = 0.45f;
+
+        /// <summary>
+        /// venueTeam=受害者队伍（0蓝1红）：对侧大炮开火。
+        /// 朝向取被击中小人当前世界坐标；短时间内同炮去重（SHOOT+TOWER_KILL 连发）。
+        /// </summary>
+        void PlayTowerShot(int victimVenueTeam, int victimId, bool lethal)
+        {
+            bool blueCannon = victimVenueTeam == 1;
+            int cannonTeam = blueCannon ? 0 : 1;
+            int dedupIdx = blueCannon ? 0 : 1;
+            bool fresh = Time.unscaledTime - _cannonLastFire[dedupIdx] >= CannonFireDedupSec;
+            if (fresh)
+            {
+                _cannonLastFire[dedupIdx] = Time.unscaledTime;
+                PlayAtCannon(cannonTeam,
+                    blueCannon
+                        ? "Attack/Tower/VFX_UWB_2.5DView_Town_Bullet_Blue"
+                        : "Attack/Tower/VFX_UWB_2.5DView_Town_Bullet_Red");
+                FireCannonAt(cannonTeam, victimId,
+                    blueCannon
+                        ? "Attack/Tower/VFX_UWB_2.5DView_Town_PowerUp_Shot_Blue"
+                        : "Attack/Tower/VFX_UWB_2.5DView_Town_PowerUp_Shot_Red");
+            }
+
+            PlayAtPlayer(victimId,
+                blueCannon
+                    ? "Attack/Man/VFX_UWB_2.5DView_Attack_Behit02"
+                    : "Attack/Man/VFX_UWB_2.5DView_Attack_Behit02_Red");
+            if (victimId > 0 && TryFindView(victimId, out VenuePlayerView hitView))
+                hitView.FlashHit();
+
+            if (!lethal)
+                return;
+            PlayAtPlayer(victimId, "Attack/Man/VFX_UWB_2.5DView_Attack_Dead");
+            TryToggleChild(victimId, "VFX_UWB_2.5DView_Attack_Dead", true);
+            ClearBuff(victimId);
+        }
+
+        /// <summary>venueTeam 0=蓝炮 1=红炮。先转向受害者，转入过半再播 Fire + 炮口短闪。</summary>
+        void FireCannonAt(int venueTeam, int victimId, string shotFxPath)
+        {
+            GameObject cannon = GameObject.Find(venueTeam == 0 ? "Cannon_Blue" : "Cannon_Red");
+            Transform skin = cannon != null ? cannon.transform.Find("Cannon_Skin") : null;
+            if (skin == null)
+                return;
+            VenueCannonAim aim = skin.GetComponent<VenueCannonAim>();
+            if (aim == null)
+                aim = skin.gameObject.AddComponent<VenueCannonAim>();
+
+            // 瞄准地图上被击中小人的当前位置
+            Vector3 target = skin.position + skin.forward * 10f;
+            if (victimId > 0 && TryFindView(victimId, out VenuePlayerView victim))
+                target = victim.transform.position;
+            aim.Fire(target, () => SpawnFx(shotFxPath, aim.MuzzleWorld, null, null));
         }
 
         void PlayAtCannon(int venueTeam, string relativePath)

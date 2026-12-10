@@ -26,6 +26,7 @@ namespace LetsPiu.Character
         readonly Dictionary<int, VenueTargetLight> m_Lights = new Dictionary<int, VenueTargetLight>();
         readonly List<VenueTargetLight> m_Visible = new List<VenueTargetLight>();
         readonly Dictionary<int, int> m_LastBlood = new Dictionary<int, int>();
+        readonly Dictionary<int, int> m_MaxBlood = new Dictionary<int, int>();
         UwbCombatFxCatalog m_Catalog;
         Transform m_Root;
         bool m_RangeMode;
@@ -180,13 +181,75 @@ namespace LetsPiu.Character
                 bool hit = d.blood.HasValue && m_LastBlood.TryGetValue(no, out int prev) && d.blood.Value < prev;
                 if (lit && (hit || d.lightState == 2 || d.lightState == 3))
                     light.Flash();
+                // 服务器不带"谁在打"，BUFF 灯血量下降时用最近且朝向靶灯的玩家推断，枪口到靶灯画一条队色短线
+                if (lit && hit && (role == VenueTargetLightRole.BuffRed || role == VenueTargetLightRole.BuffBlue))
+                    DrawInteractLine(light);
             }
 
+            bool buff = role == VenueTargetLightRole.BuffRed || role == VenueTargetLightRole.BuffBlue;
             if (d.blood.HasValue)
+            {
+                bool regen = lit && m_LastBlood.TryGetValue(no, out int before) && d.blood.Value > before;
                 m_LastBlood[no] = d.blood.Value;
+                // 满血值服务端没单独下发，取见过的最大血量
+                m_MaxBlood.TryGetValue(no, out int max);
+                if (d.blood.Value > max)
+                    m_MaxBlood[no] = max = d.blood.Value;
+                light.SetStructure(buff ? d.blood.Value : 0, buff ? max : 0);
+                if (buff && regen)
+                    light.Breathe();
+            }
             else
+            {
                 m_LastBlood.Remove(no);
+                light.SetStructure(0, 0);
+            }
             ApplyVisibility();
+        }
+
+        const float InteractMaxDistance = 14f;
+        const float InteractFacingDot = 0.5f;
+        static readonly System.Collections.Generic.List<VenuePlayerView> s_ViewScratch =
+            new System.Collections.Generic.List<VenuePlayerView>(48);
+
+        /// <summary>枪口 → 靶灯 F 交互短线。找不到合适的玩家就不画。</summary>
+        void DrawInteractLine(VenueTargetLight light)
+        {
+            VenuePlayerSync sync = VenuePlayerSync.Current;
+            if (sync == null)
+                return;
+            s_ViewScratch.Clear();
+            sync.CollectViews(s_ViewScratch);
+
+            Vector3 target = light.transform.position + Vector3.up * 0.8f;
+            VenuePlayerView best = null;
+            float bestDist = float.MaxValue;
+            for (int i = 0; i < s_ViewScratch.Count; i++)
+            {
+                VenuePlayerView v = s_ViewScratch[i];
+                if (v == null || v.Hp <= 0 || v.LocationLost || !v.gameObject.activeInHierarchy)
+                    continue;
+                Vector3 to = target - v.transform.position;
+                to.y = 0f;
+                float dist = to.magnitude;
+                if (dist > InteractMaxDistance || dist < 0.3f)
+                    continue;
+                Vector3 fwd = v.transform.forward;
+                fwd.y = 0f;
+                if (Vector3.Dot(fwd.normalized, to / dist) < InteractFacingDot)
+                    continue;
+                if (dist < bestDist)
+                {
+                    bestDist = dist;
+                    best = v;
+                }
+            }
+
+            if (best == null)
+                return;
+
+            best.AimAt(target);
+            VenueBulletTracer.Instance.Fire(best.MuzzleWorldPosition, target, best.Team == 1);
         }
 
         static VenueTargetLightRole RoleOfServerType(int type, int teamType)
@@ -208,6 +271,7 @@ namespace LetsPiu.Character
         {
             m_ServerRoles = false;
             m_LastBlood.Clear();
+            m_MaxBlood.Clear();
             ApplyDefaultRoles();
         }
 
@@ -242,6 +306,7 @@ namespace LetsPiu.Character
             Layout = layout;
             m_Lights.Clear();
             m_LastBlood.Clear();
+            m_MaxBlood.Clear();
             m_Root = new GameObject("TargetLights").transform;
             if (m_Catalog == null)
                 m_Catalog = Resources.Load<UwbCombatFxCatalog>(CatalogResourcePath);

@@ -78,6 +78,9 @@ namespace LetsPiu.Character
 
         public void SetLocationLost(bool lost) => _life?.SetLocationLost(lost);
 
+        /// <summary>超过阈值没有新定位，3D 小人已虚化。</summary>
+        public bool LocationLost => _life != null && _life.LocationLost;
+
         /// <summary>
         /// 美术配表枪口挂点 <c>Point003</c>（路径 <c>Root/gun_small/Point003</c>）。
         /// 找不到时回退 <c>gun_point</c>，再没有则返回 null。

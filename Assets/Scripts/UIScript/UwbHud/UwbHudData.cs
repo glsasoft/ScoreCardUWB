@@ -16,6 +16,8 @@ namespace LetsPiu.UI
         public int armor;
         public bool hasRedBuff;
         public bool hasBlueBuff;
+        /// <summary>超过阈值没有新定位，标牌上提示「定位暂失」。</summary>
+        public bool locationLost;
         public int kills;
         public int deaths;
         public int reviveSeconds = -1;

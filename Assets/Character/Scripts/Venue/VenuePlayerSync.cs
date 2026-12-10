@@ -45,6 +45,8 @@ namespace LetsPiu.Character
             /// <summary>比分牌名册里的玩家；无 UWB 包时也保留在出生点。</summary>
             public bool rosterHeld;
             public bool hasUwbPose;
+            /// <summary>最近一次收到该玩家 UWB 定位包的时刻（仅 UWB 包更新，名册占位不更新）。</summary>
+            public double lastUwbTime = -1d;
         }
 
         public static VenuePlayerSync Current { get; private set; }
@@ -128,6 +130,9 @@ namespace LetsPiu.Character
 
         public int PlayerCount => _tracks.Count;
 
+        /// <summary>战况同步中：场上人物停在当前位置，不再跟着新定位走动；定位包仍照常收进缓冲，解除后自然追上。</summary>
+        public bool FreezePresentation { get; set; }
+
         /// <summary>投屏已下发非空玩家列表后为 true；未下发前场上可显示全部 UWB 标签。</summary>
         public bool HasMatchRoster => _hasMatchRoster;
 
@@ -146,6 +151,16 @@ namespace LetsPiu.Character
         {
             if (_tracks.TryGetValue(id, out Track track) && track.view != null)
                 track.view.SetColorOverride(color);
+        }
+
+        /// <summary>该玩家最近一次收到 UWB 定位距今的秒数；从没收到过定位返回 false。</summary>
+        public bool TryGetUwbAge(int id, out float ageSec)
+        {
+            ageSec = 0f;
+            if (!_tracks.TryGetValue(id, out Track track) || track.lastUwbTime < 0d)
+                return false;
+            ageSec = (float)(Time.timeAsDouble - track.lastUwbTime);
+            return true;
         }
 
         /// <summary>取场上玩家当前世界位姿；人已销毁或从未出现则 false。</summary>
@@ -279,6 +294,10 @@ namespace LetsPiu.Character
                 {
                     _remove.Add(pair.Key);
                 }
+
+                // 战况同步中：人物停住，不应用新位姿
+                if (FreezePresentation)
+                    continue;
 
                 if (interpolationDelay <= 0f)
                     PresentLive(track, now);
@@ -450,6 +469,7 @@ namespace LetsPiu.Character
             }
             track.lastArrival = wallNow;
             track.lastPush = wallNow;
+            track.lastUwbTime = wallNow;
             track.view.SetIdentity(snapshot.name, snapshot.team);
 
             if (snapshot.deviceTimeMs > 0 &&

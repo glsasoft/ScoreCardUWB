@@ -21,13 +21,13 @@ namespace LetsPiu.UI
         const string TextMatchStart = "游戏开始";
         const string TextLast30s = "最后30秒";
         const string TextMatchEnd = "游戏结束";
-
         const float FadeInSeconds = 0.4f;
         const float FadeOutSeconds = 0.5f;
         const float HoldFirstBloodSeconds = 2.5f;
         const float HoldMatchStartSeconds = 2f;
         const float HoldLast30sSeconds = 2f;
         const float HoldMatchEndSeconds = 2f;
+        const float HoldLastKillSeconds = 3f;
 
         [SerializeField] GameObject headRoot;
         [SerializeField] GameObject playerNameRoot;
@@ -168,6 +168,21 @@ namespace LetsPiu.UI
 
             PlayBannerSequence(HoldLast30sSeconds);
         }
+
+        /// <summary>最后击杀回顾标题：与「游戏开始」同款背景条，整句「最后击杀 A 击杀 B」。</summary>
+        public void ShowLastKill(string killerName, string victimName)
+        {
+            ResolveRefsIfNeeded();
+            SetPlayerInfoVisible(false);
+
+            string a = string.IsNullOrEmpty(killerName) ? "?" : killerName;
+            string b = string.IsNullOrEmpty(victimName) ? "?" : victimName;
+            if (killText)
+                killText.text = $"最后击杀 {a} 击杀 {b}";
+
+            PlayBannerSequence(HoldLastKillSeconds);
+        }
+
 
         void SetPlayerInfoVisible(bool visible)
         {
