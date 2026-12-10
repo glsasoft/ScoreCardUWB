@@ -30,9 +30,13 @@ namespace LetsPiu.Character.Uwb
         int _posCount;
         int _catchUpDropped;
 
+        // TcpClient.Connected 在一次读超时后会变成 false（实际连接还在），不能用来判断是否已断开；
+        // 握手成功置 true，关闭或读到错误时置 false
+        volatile bool _manualConnected;
+
         public bool IsRunning =>
             (_socket != null && _socket.State == WebSocketState.Open) ||
-            (_manualStream != null && _manualTcp != null && _manualTcp.Connected);
+            (_manualStream != null && _manualConnected);
 
         public bool HasConnectedOnce { get; private set; }
         public string LastError { get; private set; }
@@ -182,6 +186,7 @@ namespace LetsPiu.Character.Uwb
             if (response.IndexOf("101", StringComparison.Ordinal) < 0)
                 throw new IOException("ws handshake failed: " + Truncate(response, 180));
 
+            _manualConnected = true;
             HasConnectedOnce = true;
             LastError = null;
             _posCount = 0;
@@ -195,7 +200,7 @@ namespace LetsPiu.Character.Uwb
             // 连接后先快读追赶到实时尖（丢掉积压的旧 Pos）
             CatchUpToLive(buffer, ms, token);
 
-            while (!token.IsCancellationRequested && _manualTcp != null && _manualTcp.Connected)
+            while (!token.IsCancellationRequested && _manualStream != null && _manualConnected)
             {
                 token.ThrowIfCancellationRequested();
                 ms.SetLength(0);
@@ -234,7 +239,7 @@ namespace LetsPiu.Character.Uwb
                 {
                     if (token.IsCancellationRequested)
                         break;
-                    if (_manualTcp == null || !_manualTcp.Connected)
+                    if (_manualTcp == null || !_manualConnected)
                         break;
                     if (_manualTcp.Available <= 0 && dropped > 0)
                         break;
@@ -436,6 +441,7 @@ namespace LetsPiu.Character.Uwb
             catch { /* ignore */ }
 
             _socket = null;
+            _manualConnected = false;
             try { _manualStream?.Close(); } catch { /* ignore */ }
             try { _manualTcp?.Close(); } catch { /* ignore */ }
             _manualStream = null;

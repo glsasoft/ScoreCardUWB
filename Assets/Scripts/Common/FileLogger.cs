@@ -10,7 +10,7 @@ public class FileLogger
     private static ConcurrentQueue<LogData> _logQueue = new ConcurrentQueue<LogData>();
     private static Thread _writeThread;
     private static bool _isRunning = true;
-    private static string _logFilePath;
+    private static string _logDir;
     private static readonly object _fileLock = new object();
 
     private struct LogData
@@ -19,6 +19,17 @@ public class FileLogger
         public string stackTrace;
         public LogType logType;
         public string timeStamp;
+        public System.DateTime day;
+    }
+
+    /// <summary>按天分文件：persistentDataPath/Logs/PIU_yyyyMMdd.log，跨天自动换新文件。</summary>
+    public const string LogDirName = "Logs";
+    public const string LogFilePrefix = "PIU_";
+    public const string LogFileExt = ".log";
+
+    private static string PathOfDay(System.DateTime day)
+    {
+        return Path.Combine(_logDir, LogFilePrefix + day.ToString("yyyyMMdd") + LogFileExt);
     }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
@@ -27,19 +38,9 @@ public class FileLogger
         if (Application.isEditor)
             return;
 
-        string logPath = Path.Combine(Application.persistentDataPath, "PIU_Log.txt");
-        string lastLogPath = Path.Combine(Application.persistentDataPath, "PIU_LastLog.txt");
-
-        if(File.Exists(lastLogPath))
-        {
-            File.Delete(lastLogPath);
-        }
-        if (File.Exists(logPath))
-        {
-            File.Move(logPath, lastLogPath);
-        }
-
-        _logFilePath = logPath;
+        _logDir = Path.Combine(Application.persistentDataPath, LogDirName);
+        Directory.CreateDirectory(_logDir);
+        LogCleaner.RunAsync();
 
         _writeThread = new Thread(WriteLogToFile)
         {
@@ -64,46 +65,58 @@ public class FileLogger
             message = condition,
             stackTrace = stackTrace,
             logType = type,
-            timeStamp = System.DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff")
+            timeStamp = System.DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff"),
+            day = System.DateTime.Now.Date
         });
     }
 
     private static void WriteLogToFile()
     {
+        StreamWriter writer = null;
+        System.DateTime writerDay = System.DateTime.MinValue;
         try
         {
-            using (StreamWriter _writer = new StreamWriter(_logFilePath, true, new System.Text.UTF8Encoding(false)))
+            while (_isRunning || !_logQueue.IsEmpty)
             {
-                while (_isRunning || !_logQueue.IsEmpty)
+                if (_logQueue.TryDequeue(out LogData log))
                 {
-                    if (_logQueue.TryDequeue(out LogData log))
+                    lock (_fileLock)
                     {
-                        lock (_fileLock)
+                        if (writer == null || writerDay != log.day)
                         {
-                            string logEntry = $"[{log.timeStamp}] [{log.logType}] {log.message}";
-                            if (log.logType == LogType.Error || log.logType == LogType.Exception)
-                            {
-                                logEntry += $"\nStackTrace: {log.stackTrace}";
-                            }
+                            writer?.Dispose();
+                            writer = new StreamWriter(PathOfDay(log.day), true, new System.Text.UTF8Encoding(false));
+                            writerDay = log.day;
+                        }
 
-                            _writer.WriteLine(logEntry);
-                            if (_logQueue.Count % 10 == 0)
-                            {
-                                _writer.Flush();
-                            }
+                        string logEntry = $"[{log.timeStamp}] [{log.logType}] {log.message}";
+                        if (log.logType == LogType.Error || log.logType == LogType.Exception)
+                        {
+                            logEntry += $"\nStackTrace: {log.stackTrace}";
+                        }
+
+                        writer.WriteLine(logEntry);
+                        if (_logQueue.Count % 10 == 0)
+                        {
+                            writer.Flush();
                         }
                     }
-                    else
-                    {
-                        Thread.Sleep(10);
-                    }
                 }
-                _writer.Flush();
+                else
+                {
+                    writer?.Flush();
+                    Thread.Sleep(10);
+                }
             }
+            writer?.Flush();
         }
         catch (System.Exception ex)
         {
             Debug.LogError($"FileLogger error: {ex.Message}");
+        }
+        finally
+        {
+            writer?.Dispose();
         }
     }
 }

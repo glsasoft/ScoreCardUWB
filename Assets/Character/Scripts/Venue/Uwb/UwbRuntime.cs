@@ -114,6 +114,7 @@ namespace LetsPiu.Character.Uwb
         bool _alertShown;
         float _staleAgeHoldSec;
         float _staleReconnectCooldown;
+        float _staleBackoffSec = 20f;
         int _staleWatchAccepted;
 
         public UwbSourceMode ActiveMode => sourceMode;
@@ -502,6 +503,7 @@ namespace LetsPiu.Character.Uwb
             {
                 _staleWatchAccepted = posCount;
                 _staleAgeHoldSec = 0f;
+                _staleBackoffSec = 20f;
                 return;
             }
 
@@ -510,7 +512,9 @@ namespace LetsPiu.Character.Uwb
                 return;
 
             _staleAgeHoldSec = 0f;
-            _staleReconnectCooldown = 20f;
+            // 场上一直没有标签数据时（夜间、标签未开机）重连也没有意义，间隔逐次翻倍，最长 10 分钟，收到 Pos 后恢复 20 秒
+            _staleReconnectCooldown = _staleBackoffSec;
+            _staleBackoffSec = Mathf.Min(_staleBackoffSec * 2f, 600f);
             Debug.LogWarning("[UwbRuntime] 已连接但 8s 无 Pos，软重连 WebSocket（不清场）");
             ReconnectLiveTransportSoft();
         }

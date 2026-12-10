@@ -118,7 +118,7 @@ namespace Proxima
             }*/
 
 
-            string logPath = Path.Combine(Application.persistentDataPath, "PIU_Log.txt");
+            string logPath = LatestPiuLog(0);
 
             if (string.IsNullOrEmpty(logPath) || !File.Exists(logPath))
             {
@@ -161,7 +161,7 @@ namespace Proxima
             }*/
 
 
-            string lastLogPath = Path.Combine(Application.persistentDataPath, "PIU_LastLog.txt");
+            string lastLogPath = LatestPiuLog(1);
 
             if (string.IsNullOrEmpty(lastLogPath) || !File.Exists(lastLogPath))
             {
@@ -184,8 +184,20 @@ namespace Proxima
         {
             //return !string.IsNullOrEmpty(Application.consoleLogPath) && File.Exists(Application.consoleLogPath);
 
-            string logPath = Path.Combine(Application.persistentDataPath, "PIU_Log.txt");
+            string logPath = LatestPiuLog(0);
             return !string.IsNullOrEmpty(logPath) && File.Exists(logPath);
+        }
+
+        // 按天日志在 persistentDataPath/Logs/PIU_yyyyMMdd.log；0 为最新一天，1 为再前一天
+        static string LatestPiuLog(int skip)
+        {
+            string dir = Path.Combine(Application.persistentDataPath, "Logs");
+            if (!Directory.Exists(dir))
+                return null;
+            string[] files = Directory.GetFiles(dir, "PIU_*.log");
+            Array.Sort(files, StringComparer.Ordinal);
+            int index = files.Length - 1 - skip;
+            return index >= 0 ? files[index] : null;
         }
     }
 }
