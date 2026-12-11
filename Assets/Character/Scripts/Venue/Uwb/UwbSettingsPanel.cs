@@ -217,7 +217,7 @@ namespace LetsPiu.Character.Uwb
             _nightHibernateHHmm = st.hibernateHHmm;
             _nightWakeHHmm = st.wakeHHmm;
             _nightPowerStatus = st.enabled
-                ? ("已启用 " + st.hibernateHHmm + " 休眠 / " + st.wakeHHmm + " 开机")
+                ? ("已启用 " + st.hibernateHHmm + " 休眠 / " + st.wakeHHmm + " 开机（唤醒后 reboot 重置显卡）")
                 : "未启用";
         }
 
@@ -944,7 +944,7 @@ namespace LetsPiu.Character.Uwb
             GUILayout.Space(18);
             GUILayout.Label("夜间自动休眠 / 开机", _title);
             GUILayout.Label(
-                "写入 Windows 计划任务：到点休眠、到点唤醒；休眠时段内若意外醒来会再次休眠。默认 23:00→09:00。",
+                "写入 Windows 计划任务：到点休眠、到点唤醒；唤醒后会启动程序并 reboot 一次重置显卡（当天仅一次）；休眠时段内意外醒来会再次休眠。默认 23:00→09:00。",
                 _label);
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
             GUILayout.Label("当前环境：Windows 正式包，保存后立即写入系统任务。", _label);

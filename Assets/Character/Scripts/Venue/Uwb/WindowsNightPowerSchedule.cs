@@ -20,7 +20,8 @@ namespace LetsPiu.Character.Uwb
         public const string PrefScriptVersion = "ScoreCardUWB_NightPower_ScriptVersion";
 
         // 系统任务脚本版本；升高后，已启用的机器下次启动会按已保存的时间自动重写一次系统任务
-        const int ScriptVersion = 2;
+        // v3：晨间唤醒拉起 UWB 后，当天自动 reboot 一次，冷启动重置显卡（休眠唤醒后 RTX 常 Error 43）
+        const int ScriptVersion = 3;
 
         public const string DefaultHibernate = "23:00";
         public const string DefaultWake = "09:00";
@@ -100,7 +101,7 @@ namespace LetsPiu.Character.Uwb
                     ok = RunPowerShell(BuildInstallScript(hibH, hibM, wakeH, wakeM), out string installOut, out string installErr);
                     if (ok && installOut.IndexOf("NIGHT_POWER_OK", StringComparison.OrdinalIgnoreCase) >= 0)
                     {
-                        message = "已启用：每天 " + DefaultHibernate + " 休眠，" + DefaultWake + " 开机；休眠时段内意外唤醒会自动再休眠";
+                        message = "已启用：每天 " + DefaultHibernate + " 休眠，" + DefaultWake + " 开机；唤醒后当天 reboot 一次重置显卡；休眠时段内意外唤醒会自动再休眠";
                         Debug.Log("[WindowsNightPowerSchedule] 首次启动已自动设置夜间电源：" + message);
                     }
                     else
@@ -274,7 +275,7 @@ namespace LetsPiu.Character.Uwb
                 return false;
             }
 
-            message = "已启用：每天 " + hib + " 休眠，" + wake + " 开机；休眠时段内意外唤醒会自动再休眠";
+            message = "已启用：每天 " + hib + " 休眠，" + wake + " 开机；唤醒后当天 reboot 一次重置显卡；休眠时段内意外唤醒会自动再休眠";
             return true;
 #else
             if (enabled)
@@ -348,8 +349,12 @@ $startPath = '{startPath}'
 $ErrorActionPreference = 'SilentlyContinue'
 $exe = '{exePath}'
 $log = 'C:\ProgramData\ScoreCard\morning-start-uwb.log'
+$stamp = 'C:\ProgramData\ScoreCard\morning-gpu-reset.stamp'
+function Write-MorningLog([string]$msg) {{
+  Add-Content -LiteralPath $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $msg) -ErrorAction SilentlyContinue
+}}
 if (-not $exe -or -not (Test-Path -LiteralPath $exe)) {{
-  Add-Content -LiteralPath $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' exe not found')
+  Write-MorningLog 'exe not found'
   exit 0
 }}
 Start-Sleep -Seconds 20
@@ -357,10 +362,25 @@ $name = [System.IO.Path]::GetFileNameWithoutExtension($exe)
 $running = Get-Process -Name $name -ErrorAction SilentlyContinue
 if (-not $running) {{
   Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe)
-  Add-Content -LiteralPath $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' started ' + $exe)
+  Write-MorningLog ('started ' + $exe)
 }} else {{
-  Add-Content -LiteralPath $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' already running')
+  Write-MorningLog 'already running'
 }}
+# 休眠唤醒后 NVIDIA 常 Error 43 退回基本显示驱动；当天只 reboot 一次做冷启动重置，stamp 防循环
+$today = Get-Date -Format 'yyyy-MM-dd'
+$already = $false
+if (Test-Path -LiteralPath $stamp) {{
+  $prev = (Get-Content -LiteralPath $stamp -Raw -ErrorAction SilentlyContinue)
+  if ($prev -and $prev.Trim() -eq $today) {{ $already = $true }}
+}}
+if (-not $already) {{
+  Set-Content -LiteralPath $stamp -Value $today -Encoding ASCII
+  Write-MorningLog 'schedule morning gpu-reset reboot'
+  Start-Sleep -Seconds 40
+  & ""$env:SystemRoot\System32\shutdown.exe"" /r /t 10 /c ""ScoreCardUWB morning GPU reset after hibernate wake""
+  exit 0
+}}
+Write-MorningLog 'gpu-reset already done today, keep running'
 '@ | Set-Content -LiteralPath $startPath -Encoding UTF8
 
 function Remove-ScoreTask([string]$name) {{
@@ -413,6 +433,7 @@ Unregister-ScheduledTask -TaskName '{TaskGuard}' -Confirm:$false -ErrorAction Si
 Unregister-ScheduledTask -TaskName '{TaskStart}' -Confirm:$false -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath 'C:\ProgramData\ScoreCard\night-power-guard.ps1' -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath 'C:\ProgramData\ScoreCard\morning-start-uwb.ps1' -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath 'C:\ProgramData\ScoreCard\morning-gpu-reset.stamp' -Force -ErrorAction SilentlyContinue
 Write-Output 'NIGHT_POWER_REMOVED'
 ";
         }

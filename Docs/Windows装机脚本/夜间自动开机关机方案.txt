@@ -20,24 +20,31 @@
 之后改时间或关闭以面板为准，不会被再次覆盖。
 关闭开关并保存时，会卸载上述三个任务。
 
-4) ScoreCardUWB-MorningStart（2026-12-09 新增）
+4) ScoreCardUWB-MorningStart（2026-12-09 新增；2026-12-11 增加晨间 GPU 重置）
    开机时刻在已登录用户的桌面会话里检查 UWB 是否在运行，没运行就启动。
    原因：休眠恢复不会重新登录，启动文件夹的自启不会再跑；休眠前若手动关过 UWB，唤醒后没人拉起。
    日志：C:\ProgramData\ScoreCard\morning-start-uwb.log
+
+   另外：启动程序后，若当天尚未做过「晨间 GPU 重置」，会写入 stamp 并 reboot 一次。
+   目的：休眠/唤醒后 NVIDIA 常报错误 43、退回基本显示驱动，导致 UWB 约 1 帧；冷启动可恢复显卡。
+   stamp：C:\ProgramData\ScoreCard\morning-gpu-reset.stamp（内容为当天日期 yyyy-MM-dd）
+   重启后不会再次 reboot；UWB 由启动文件夹或本任务（StartWhenAvailable）再拉起。
 
 另外应用时会把电源方案的「无人值守睡眠超时」（UNATTENDSLEEP）设为 0（不超时）。
 原因：定时唤醒属于无人值守唤醒，Windows 约 2 分钟无操作就会再次睡眠（日志原因 System Idle），
 2026-12-09 实测 09:00 唤醒后 09:01:37 又被自动休眠。
 
-升级：系统任务脚本有版本号，已启用的旧机器升级包后首次启动会按已保存的时间自动重写一次任务；
+升级：系统任务脚本有版本号（当前 v3），已启用的旧机器升级包后首次启动会按已保存的时间自动重写一次任务；
 若失败，在设置面板点一次「保存并应用」。
 
 守护脚本与日志：
   C:\ProgramData\ScoreCard\night-power-guard.ps1
   C:\ProgramData\ScoreCard\night-power-guard.log
   C:\ProgramData\ScoreCard\morning-start-uwb.ps1
+  C:\ProgramData\ScoreCard\morning-gpu-reset.stamp
 
 注意：
 - Realtek 魔术包 WOL 仍可用于人工远程唤醒；若唤醒时仍处在夜间窗口内，NightGuard 会再次休眠。
 - 不要用 ForceAutoLogon=1 解决 RDP 退出后回桌面问题；用装机脚本里的 RdpReturnToConsole（tscon）。
 - 装机脚本不写死 23:00/09:00，由各门店在设置面板自行配置。
+- 晨间 reboot 是规避休眠伤显卡驱动的权宜方案；若 Error 43 在冷启动后仍反复出现，需查显卡驱动/电源管理，不能单靠每日 reboot。
