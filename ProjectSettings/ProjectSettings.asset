@@ -165,8 +165,8 @@ PlayerSettings:
   androidMaxAspectRatio: 2.1
   applicationIdentifier:
     Android: com.glsa.mqttscorecard5s.unityuwb
-    Standalone: com.Unity-Technologies.com.unity.template.urp-blank
-    iPhone: com.Unity-Technologies.com.unity.template.urp-blank
+    Standalone: com.glsa.scorecarduwb
+    iPhone: com.glsa.scorecarduwb
   buildNumber:
     Standalone: 0
     VisionOS: 0
@@ -828,7 +828,7 @@ PlayerSettings:
     QNX: DOTWEEN
     Stadia: DOTWEEN
     Standalone: BAKERY_INCLUDED;BAKERY_NOREIMPORT;DOTWEEN;AMPLIFY_SHADER_EDITOR
-    VisionOS: DOTWEEN
+    VisionOS: DOTWEEN;AMPLIFY_SHADER_EDITOR
     WebGL: DOTWEEN
     Windows Store Apps: DOTWEEN
     XboxOne: DOTWEEN

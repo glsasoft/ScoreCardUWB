@@ -14,13 +14,35 @@ namespace Common.Utils
     {
         private const string DirName = "GLSA";
 
-        /// <summary>GLSA 外置存储根目录（Android 设备为 /sdcard/GLSA，Editor 为 persistentDataPath/GLSA）。</summary>
-        public static string GlsaRootDirectory =>
+        /// <summary>
+        /// GLSA 外置存储根目录。
+        /// Android 正式包：/sdcard/GLSA。
+        /// macOS：强制用 company/product，避免 Player 走 bundle id 目录而与 Editor 分家
+        /// （未改 applicationIdentifier 时 Player 会落到 template.urp-blank）。
+        /// 其它平台：persistentDataPath/GLSA。
+        /// </summary>
+        public static string GlsaRootDirectory
+        {
+            get
+            {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            "/sdcard/" + DirName;
+                return "/sdcard/" + DirName;
+#elif UNITY_STANDALONE_OSX || UNITY_EDITOR_OSX
+                string home = Environment.GetFolderPath(Environment.SpecialFolder.Personal);
+                if (string.IsNullOrEmpty(home))
+                    home = Environment.GetEnvironmentVariable("HOME") ?? "";
+                return Path.Combine(
+                    home,
+                    "Library",
+                    "Application Support",
+                    Application.companyName,
+                    Application.productName,
+                    DirName);
 #else
-            Path.Combine(Application.persistentDataPath, DirName);
+                return Path.Combine(Application.persistentDataPath, DirName);
 #endif
+            }
+        }
 
         private static string RootDir => GlsaRootDirectory;
 

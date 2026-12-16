@@ -24,5 +24,8 @@ namespace LetsPiu.Character.Uwb
 
         /// <summary>返回同步状态文案；未注册时为 null。</summary>
         public static Func<string> SyncStatusText;
+
+        /// <summary>收起赛前等待，切到比赛中画面（机位/顶栏）。UI 侧注册。</summary>
+        public static Action EnterFightingView;
     }
 }

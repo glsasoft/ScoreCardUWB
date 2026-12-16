@@ -8,7 +8,10 @@ using UnityEngine;
 /// <summary>
 /// 命令行 / 菜单：打 macOS Release .app（ScoreCardUWB）。
 /// 流程：切 StandaloneOSX → CreatBundle 离线全包（强制变体收集）→ Release。
-/// 需要 Unity Hub 安装 Mac Build Support（IL2CPP）。
+/// 需要 Unity Hub 安装 Mac Build Support。
+/// 脚本后端固定 Mono：当前编辑器的 Mac Support 只带 _mono Player 变体，
+/// 选 IL2CPP 会报「scripting backend (IL2CPP) is not installed」；
+/// 且 IL2CPP 下 AB 编译会误引用 Editor CoreModule，触发 collections CS7036。
 /// 默认仅 ARM64：新版 Xcode 对 Universal（x64ARM64）fat dylib 做 strip 常报
 /// 「unsupported object file format」。本机 M 系列只需要 ARM64。
 /// 输出：Builds/MacOS/&lt;product&gt;_v&lt;ver&gt;_&lt;build&gt;_&lt;time&gt;/&lt;product&gt;.app
@@ -58,12 +61,22 @@ public static class MacOsReleaseBuilder
         return EditorPrefs.GetInt(BuildNumberPrefKey, 0);
     }
 
-    /// <summary>切 StandaloneOSX 脚本后端与架构；失败时仅打日志，不阻断。</summary>
+    /// <summary>离线 AB / Player 统一 Mono + ARM64。</summary>
+    public static void ApplyMacOsOfflineBuildSettings()
+    {
+        ApplyMacOsBuildSettings();
+    }
+
+    const string MacBundleId = "com.glsa.scorecarduwb";
+
+    /// <summary>切 StandaloneOSX：Mono + ARM64；失败时仅打日志，不阻断。</summary>
     public static void ApplyMacOsBuildSettings()
     {
-        PlayerSettings.SetScriptingBackend(BuildTargetGroup.Standalone, ScriptingImplementation.IL2CPP);
+        PlayerSettings.SetScriptingBackend(BuildTargetGroup.Standalone, ScriptingImplementation.Mono2x);
+        PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.Standalone, MacBundleId);
         string archName = TrySetMacArchitectureArm64();
-        Debug.Log($"[MacOsReleaseBuilder] StandaloneOSX backend=IL2CPP architecture={archName}");
+        Debug.Log(
+            $"[MacOsReleaseBuilder] StandaloneOSX backend=Mono architecture={archName} bundleId={MacBundleId}");
     }
 
     /// <summary>
@@ -147,7 +160,7 @@ public static class MacOsReleaseBuilder
                 $"[MacOsReleaseBuilder] 开始打 macOS Release\n" +
                 $"  product={PlayerSettings.productName}\n" +
                 $"  version={PlayerSettings.bundleVersion} (build {GetLastBuildNumber()})\n" +
-                $"  backend=IL2CPP\n" +
+                $"  backend=Mono\n" +
                 $"  target=StandaloneOSX architecture=ARM64\n" +
                 $"  scenes={string.Join(", ", scenes)}\n" +
                 $"  output={appPath}");
@@ -159,6 +172,7 @@ public static class MacOsReleaseBuilder
             {
                 Fail(
                     $"打包失败：{summary.result}，errors={summary.totalErrors}。\n" +
+                    "若报 IL2CPP is not installed：本机 Mac Support 仅含 Mono Player，请保持 Mono。\n" +
                     "若仍是 strip unsupported object file format：确认日志里没有 Link_Mac_x64，\n" +
                     "并删除 Library/Bee 后重打。见 Editor.log。");
                 return;
@@ -224,8 +238,8 @@ class MacOsReleaseVersionWindow : EditorWindow
         EditorGUILayout.Space(8f);
         EditorGUILayout.HelpBox(
             "将自动：切到 macOS → CreatBundle 离线全包（收集全部 Shader 变体）→ 打 Release .app。\n" +
-            "前提：Unity Hub 安装 Mac Build Support（IL2CPP）。\n" +
-            "架构：仅 ARM64（Apple Silicon），不打 Intel/x86。\n" +
+            "前提：Unity Hub 安装 Mac Build Support。\n" +
+            "后端：Mono；架构：仅 ARM64（Apple Silicon）。\n" +
             "输出：Builds/MacOS/…/ScoreCardUWB.app",
             MessageType.Info);
         EditorGUILayout.Space(6f);

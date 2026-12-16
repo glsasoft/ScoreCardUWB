@@ -90,7 +90,8 @@ public static class AutoOfflineReleasePipeline
         }
         else if (job == JobMacOs)
         {
-            MacOsReleaseBuilder.ApplyMacOsBuildSettings();
+            // 离线 AB 必须 Mono；Player 阶段再切 IL2CPP（见 MacOsReleaseBuilder）。
+            MacOsReleaseBuilder.ApplyMacOsOfflineBuildSettings();
         }
 
         if (!EditorUserBuildSettings.SwitchActiveBuildTarget(group, target))
@@ -109,7 +110,7 @@ public static class AutoOfflineReleasePipeline
             else if (job == JobMacOs)
             {
                 hint =
-                    "无法切换到 StandaloneOSX。请在 Unity Hub 安装 Mac Build Support（IL2CPP）后重开工程。";
+                    "无法切换到 StandaloneOSX。请在 Unity Hub 安装 Mac Build Support 后重开工程。";
             }
             else
             {
@@ -230,12 +231,13 @@ public static class AutoOfflineReleasePipeline
             }
             else if (job == JobMacOs)
             {
-                MacOsReleaseBuilder.ApplyMacOsBuildSettings();
+                MacOsReleaseBuilder.ApplyMacOsOfflineBuildSettings();
             }
 
             SessionState.SetString(KeyPhase, PhaseOfflineRunning);
             Debug.Log($"[AutoOfflineReleasePipeline] {job}：开始 CreatBundle 离线全包（自动收集全部变体）");
 
+            LetsPiu.CreatBundle.ResetAutoState("before offline package in " + job);
             LetsPiu.CreatBundle.CreateOfflineBundleAuto(
                 ok =>
                 {

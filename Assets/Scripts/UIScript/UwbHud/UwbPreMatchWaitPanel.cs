@@ -174,6 +174,12 @@ namespace LetsPiu.UI
             UIModule.S.OpenPanel(UIID.UwbPreMatchWaitPanel);
         }
 
+        [UnityEngine.RuntimeInitializeOnLoadMethod(UnityEngine.RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void RegisterFightingViewHook()
+        {
+            LetsPiu.Character.Uwb.UwbRosterHooks.EnterFightingView = CloseIfOpen;
+        }
+
         /// <summary>收到关闭信号：先播一次收起动画，再关面板。</summary>
         public static void CloseIfOpen()
         {

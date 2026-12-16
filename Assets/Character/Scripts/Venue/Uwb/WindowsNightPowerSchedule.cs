@@ -21,7 +21,8 @@ namespace LetsPiu.Character.Uwb
 
         // 系统任务脚本版本；升高后，已启用的机器下次启动会按已保存的时间自动重写一次系统任务
         // v3：晨间唤醒拉起 UWB 后，当天自动 reboot 一次，冷启动重置显卡（休眠唤醒后 RTX 常 Error 43）
-        const int ScriptVersion = 3;
+        // v4：同时写入白天永不息屏/闲置睡眠（VIDEOIDLE 等=0）并关屏保；夜间定时休眠不变
+        const int ScriptVersion = 4;
 
         public const string DefaultHibernate = "23:00";
         public const string DefaultWake = "09:00";
@@ -315,11 +316,27 @@ namespace LetsPiu.Character.Uwb
 $ErrorActionPreference = 'Stop'
 powercfg /hibernate on | Out-Null
 
+# 比分牌主机：高性能 + 白天永不因闲置息屏/睡眠（夜间仍靠计划任务 shutdown /h）
+powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c | Out-Null
+foreach ($pair in @(
+  @('SUB_VIDEO','VIDEOIDLE'),
+  @('SUB_SLEEP','STANDBYIDLE'),
+  @('SUB_SLEEP','HIBERNATEIDLE'),
+  @('SUB_SLEEP','HYBRIDSLEEP'),
+  @('SUB_SLEEP','UNATTENDSLEEP')
+)) {{
+  powercfg /setacvalueindex SCHEME_CURRENT $pair[0] $pair[1] 0 | Out-Null
+  powercfg /setdcvalueindex SCHEME_CURRENT $pair[0] $pair[1] 0 | Out-Null
+}}
 # 定时唤醒属于无人值守唤醒，Windows 约 2 分钟无操作就会再次睡眠；取消该超时，让休眠时段外保持开机
 powercfg -attributes SUB_SLEEP 7bc4a2f9-d8fc-4469-b07b-33eb785aaca0 -ATTRIB_HIDE | Out-Null
 powercfg /setacvalueindex SCHEME_CURRENT SUB_SLEEP 7bc4a2f9-d8fc-4469-b07b-33eb785aaca0 0 | Out-Null
 powercfg /setdcvalueindex SCHEME_CURRENT SUB_SLEEP 7bc4a2f9-d8fc-4469-b07b-33eb785aaca0 0 | Out-Null
 powercfg /setactive SCHEME_CURRENT | Out-Null
+
+# 关闭屏保（当前用户；装机脚本还会写 .DEFAULT）
+reg add 'HKCU\Control Panel\Desktop' /v ScreenSaveActive /t REG_SZ /d 0 /f | Out-Null
+reg delete 'HKCU\Control Panel\Desktop' /v SCRNSAVE.EXE /f 2>$null | Out-Null
 
 $dir = 'C:\ProgramData\ScoreCard'
 if (-not (Test-Path -LiteralPath $dir)) {{ New-Item -Path $dir -ItemType Directory -Force | Out-Null }}

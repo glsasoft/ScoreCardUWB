@@ -1117,7 +1117,7 @@ namespace LetsPiu.Character.Uwb
         {
             GUILayout.Label("纠偏仿真", _title);
             GUILayout.Label(
-                "只回放录制里的 UWB raw → 完整纠偏链路。不开射击/比分 Mock。点开始：清场→跑一次→自动关设置页。",
+                "只回放录制里的 UWB raw → 完整纠偏链路。不开射击/比分 Mock。点开始：清场→切比赛中画面→跑一次→自动关设置页。",
                 _label);
             GUILayout.Label(
                 "系统设置开启「记录 jsonl 日志」时，会新建分析日志 sessions/uwb_session_*.jsonl（含 raw+纠偏 pose），便于对比优化。",
@@ -1247,7 +1247,9 @@ namespace LetsPiu.Character.Uwb
             _status = string.IsNullOrEmpty(trace)
                 ? $"仿真已开始（×{speed:0.##}）"
                 : $"仿真已开始（×{speed:0.##}）日志: {Path.GetFileName(trace)}";
-            Close(); // 关掉设置页，方便直接看场上效果
+            // 与 S4 开赛一致：收起赛前等待叠层，切到比赛中机位/顶栏
+            UwbRosterHooks.EnterFightingView?.Invoke();
+            Close();
         }
 
         string RecordLogLabel()
@@ -1310,7 +1312,7 @@ namespace LetsPiu.Character.Uwb
 
         void HandleTapFromInput()
         {
-            if (_visible || _alertVisible)
+            if (_visible)
                 return;
             if (!Input.GetMouseButtonDown(0))
                 return;
@@ -1323,6 +1325,9 @@ namespace LetsPiu.Character.Uwb
             if (_tapCount < TapNeed)
                 return;
             _tapCount = 0;
+            // 连接失败弹窗挡住时也允许连点打开设置（部分 Player 上 IMGUI 按钮点不到）
+            if (_alertVisible)
+                _alertVisible = false;
             Open();
         }
 
@@ -1541,27 +1546,38 @@ namespace LetsPiu.Character.Uwb
                 return;
             EnsureStyles();
             float w = Mathf.Min(560f, Screen.width - 40f);
-            float h = 240f;
+            float h = 280f;
             Rect box = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.5f, w, h);
             FillRect(new Rect(0f, 0f, Screen.width, Screen.height), new Color(0f, 0f, 0f, 0.55f));
             FillRect(box, new Color(0.1f, 0.1f, 0.12f, 0.98f));
-            GUILayout.BeginArea(new Rect(box.x + 20f, box.y + 16f, box.width - 40f, box.height - 32f));
-            GUILayout.Label(_alertTitle, _title);
-            GUILayout.Space(8);
-            GUILayout.Label(_alertBody, _label);
-            GUILayout.FlexibleSpace();
-            GUILayout.BeginHorizontal();
-            if (GUILayout.Button("打开设置", _btn, GUILayout.Height(48)))
+
+            float pad = 20f;
+            float innerX = box.x + pad;
+            float innerW = box.width - pad * 2f;
+            GUI.Label(new Rect(innerX, box.y + 16f, innerW, 36f), _alertTitle, _title);
+            GUI.Label(new Rect(innerX, box.y + 56f, innerW, 110f), _alertBody, _label);
+            GUI.Label(
+                new Rect(innerX, box.y + 168f, innerW, 28f),
+                "也可在任意位置连点两下打开设置",
+                _label);
+
+            float btnY = box.yMax - 64f;
+            float btnH = 48f;
+            float gap = 12f;
+            float btnW = (innerW - gap) * 0.5f;
+            Rect openRect = new Rect(innerX, btnY, btnW, btnH);
+            Rect closeRect = new Rect(innerX + btnW + gap, btnY, btnW, btnH);
+            FillRect(openRect, new Color(0.2f, 0.35f, 0.55f, 1f));
+            FillRect(closeRect, new Color(0.25f, 0.25f, 0.28f, 1f));
+            if (GUI.Button(openRect, "打开设置", _btn))
             {
                 _alertVisible = false;
                 Open();
                 _editTab = 0;
             }
 
-            if (GUILayout.Button("关闭", _btn, GUILayout.Height(48)))
+            if (GUI.Button(closeRect, "关闭", _btn))
                 _alertVisible = false;
-            GUILayout.EndHorizontal();
-            GUILayout.EndArea();
         }
 
         UwbConfigData BuildDataFromUi()
