@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.IO;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using YooAsset.Editor;
@@ -26,6 +27,14 @@ public static class ShaderVariantCollector
     private static string _packageName;
     private static int _processMaxNum;
     private static Action _completedCallback;
+    private static List<PreviousVariant> _previousVariants = new List<PreviousVariant>();
+
+    private struct PreviousVariant
+    {
+        public Shader Shader;
+        public PassType PassType;
+        public string[] Keywords;
+    }
 
     private static ESteps _steps = ESteps.None;
     private static Stopwatch _elapsedTime;
@@ -47,6 +56,10 @@ public static class ShaderVariantCollector
             throw new System.Exception("Shader variant file extension is invalid.");
         if (string.IsNullOrEmpty(packageName))
             throw new System.Exception("Package name is null or empty !");
+
+        // 收集依赖 Game 窗口真的渲染过，窗口没聚焦/没刷新时结果会几乎为空。
+        // 先记下旧结果，收集完并回旧变体，保证新结果不会比已提交的少。
+        _previousVariants = ReadPreviousVariants(savePath);
 
         // 注意：先删除再保存，否则ShaderVariantCollection内容将无法及时刷新
         AssetDatabase.DeleteAsset(savePath);
@@ -233,6 +246,62 @@ public static class ShaderVariantCollector
         // 尝试释放编辑器加载的资源
         EditorUtility.UnloadUnusedAssetsImmediate(true);
     }
+    private static List<PreviousVariant> ReadPreviousVariants(string path)
+    {
+        var result = new List<PreviousVariant>();
+        var old = AssetDatabase.LoadAssetAtPath<ShaderVariantCollection>(path);
+        if (old == null)
+            return result;
+
+        var shaders = new SerializedObject(old).FindProperty("m_Shaders");
+        for (int i = 0; i < shaders.arraySize; i++)
+        {
+            SerializedProperty entry = shaders.GetArrayElementAtIndex(i);
+            var shader = entry.FindPropertyRelative("first").objectReferenceValue as Shader;
+            if (shader == null)
+                continue;
+
+            SerializedProperty variants = entry.FindPropertyRelative("second.variants");
+            for (int j = 0; j < variants.arraySize; j++)
+            {
+                SerializedProperty v = variants.GetArrayElementAtIndex(j);
+                string keywords = v.FindPropertyRelative("keywords").stringValue;
+                result.Add(new PreviousVariant
+                {
+                    Shader = shader,
+                    PassType = (PassType)v.FindPropertyRelative("passType").intValue,
+                    Keywords = string.IsNullOrEmpty(keywords)
+                        ? new string[0]
+                        : keywords.Split(' '),
+                });
+            }
+        }
+
+        return result;
+    }
+
+    private static void MergePreviousVariants(ShaderVariantCollection svc)
+    {
+        int before = svc.variantCount;
+        foreach (var p in _previousVariants)
+        {
+            try
+            {
+                svc.Add(new ShaderVariantCollection.ShaderVariant(p.Shader, p.PassType, p.Keywords));
+            }
+            catch (ArgumentException)
+            {
+                // 关键字组合当前 Shader 不接受（Shader 改过）时跳过。
+            }
+        }
+
+        UnityEngine.Debug.Log(
+            $"[ShaderVariantCollector] 本次收集 {before} 个变体，合并旧结果后共 {svc.variantCount} 个");
+        _previousVariants.Clear();
+        EditorUtility.SetDirty(svc);
+        AssetDatabase.SaveAssets();
+    }
+
     private static void CreateManifest()
     {
         AssetDatabase.Refresh(ImportAssetOptions.ForceUpdate);
@@ -240,6 +309,7 @@ public static class ShaderVariantCollector
         ShaderVariantCollection svc = AssetDatabase.LoadAssetAtPath<ShaderVariantCollection>(_savePath);
         if (svc != null)
         {
+            MergePreviousVariants(svc);
             var wrapper = ShaderVariantCollectionManifest.Extract(svc);
             string jsonData = JsonUtility.ToJson(wrapper, true);
             string savePath = _savePath.Replace(".shadervariants", ".json");
