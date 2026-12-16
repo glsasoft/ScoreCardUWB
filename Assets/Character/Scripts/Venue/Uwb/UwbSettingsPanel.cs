@@ -155,6 +155,7 @@ namespace LetsPiu.Character.Uwb
         string _nightWakeHHmm = WindowsNightPowerSchedule.DefaultWake;
         string _nightPowerStatus = "";
         bool _confirmClearRegister;
+        bool _confirmResetAll;
 
         GUIStyle _box;
         GUIStyle _titleBar;
@@ -924,6 +925,28 @@ namespace LetsPiu.Character.Uwb
             }
 
             GUILayout.Space(18);
+            GUILayout.Label("全部重置", _title);
+            GUILayout.Label(
+                "把 UWB 连接地址、对齐偏移/旋转、纠偏延迟、调试开关、显示模式、帧率显示恢复为代码出厂默认，并覆盖本机 uwb_config.json。" +
+                "不会清除设备注册数据。",
+                _label);
+            GUILayout.Space(6);
+            if (_confirmResetAll)
+            {
+                GUILayout.Label("确定全部重置吗？UWB 服务器地址也会恢复为出厂默认，需要的话请事后重新填写。", _label);
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("确定重置", _btn, GUILayout.Height(48)))
+                    ResetAllSettings(runtime);
+                if (GUILayout.Button("取消", _btn, GUILayout.Height(48)))
+                    _confirmResetAll = false;
+                GUILayout.EndHorizontal();
+            }
+            else if (GUILayout.Button("全部重置为出厂默认", _btn, GUILayout.Height(48)))
+            {
+                _confirmResetAll = true;
+            }
+
+            GUILayout.Space(18);
             GUILayout.Label("显示模式", _title);
             GUILayout.Label(
                 "固定 1920×1080：内部固定按 1080p 渲染，再等比例放大到显示器内最大的 16:9 区域，多余区域留黑边，显卡较弱时更流畅（默认）。" +
@@ -1070,6 +1093,30 @@ namespace LetsPiu.Character.Uwb
             ScoreCardTestDevicePresets.RequestEnterHall();
         }
 
+        void ResetAllSettings(UwbRuntime runtime)
+        {
+            _confirmResetAll = false;
+            UwbConfigData defaults = UwbConfigFile.CreateBuiltInDefaults();
+            bool saved;
+            if (runtime != null)
+            {
+                runtime.ApplyConfig(defaults, restart: true);
+                runtime.CorrectionGridVisible = defaults.drawCorrectionGrid;
+                runtime.RawMarkerVisible = defaults.showRawPositionMarker;
+                runtime.RecordJsonl = defaults.recordJsonl;
+                saved = UwbConfigFile.Save(runtime.ExportConfigForDisk());
+            }
+            else
+            {
+                saved = UwbConfigFile.Save(defaults);
+            }
+
+            UwbDisplayFit.SetMode(UwbDisplayFitMode.Fixed1080);
+            SetShowFps(false);
+            PullFromRuntimeOrFile();
+            _status = saved ? "已全部重置为出厂默认并保存" : "已重置，但写入 uwb_config.json 失败，见日志";
+        }
+
         void ConfirmClearRegister()
         {
             _confirmClearRegister = false;
@@ -1111,6 +1158,7 @@ namespace LetsPiu.Character.Uwb
                     _editTab = i;
                     _scroll = Vector2.zero;
                     _confirmClearRegister = false;
+                    _confirmResetAll = false;
                     if (i == SystemTabIndex)
                     {
                         _status = "";
@@ -1366,6 +1414,7 @@ namespace LetsPiu.Character.Uwb
             _dragging = false;
             _hasWindowPos = false;
             _confirmClearRegister = false;
+            _confirmResetAll = false;
             _status = FindRuntime() == null
                 ? "当前在启动/注册页：可改连接配置并退出程序；Mock 需进入场馆画面后应用"
                 : "";
