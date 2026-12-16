@@ -331,6 +331,12 @@ namespace LetsPiu.UI
             if (softMask != null)
                 softMask.enabled = false;
 
+            // Mask 节点自带的倒梯形 Image 只是 SoftMask 的遮罩形状（4740x500，比进度条高得多），
+            // SoftMask 关掉后它会被当成普通图片画出来，所以一并关掉。
+            Graphic maskShape = mask.GetComponent<Graphic>();
+            if (maskShape != null)
+                maskShape.enabled = false;
+
             if (mask.GetComponent<RectMask2D>() == null)
                 mask.gameObject.AddComponent<RectMask2D>();
 
