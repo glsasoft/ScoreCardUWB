@@ -924,6 +924,31 @@ namespace LetsPiu.Character.Uwb
             }
 
             GUILayout.Space(18);
+            GUILayout.Label("显示模式", _title);
+            GUILayout.Label(
+                "固定 1920×1080：内部固定按 1080p 渲染，再等比例放大到显示器内最大的 16:9 区域，多余区域留黑边，显卡较弱时更流畅（默认）。" +
+                "自适应：按显示器原生分辨率渲染并铺满窗口。",
+                _label);
+            GUILayout.Space(6);
+            UwbDisplayFitMode fitMode = UwbDisplayFit.Mode;
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("固定 1920×1080（等比例放大）",
+                    fitMode == UwbDisplayFitMode.Fixed1080 ? _selectedBtn : _btn, GUILayout.Height(48)))
+            {
+                UwbDisplayFit.SetMode(UwbDisplayFitMode.Fixed1080);
+                _status = "显示模式：固定 1920×1080（等比例放大，已保存）";
+            }
+
+            if (GUILayout.Button("自适应分辨率（原生铺满）",
+                    fitMode == UwbDisplayFitMode.Adaptive ? _selectedBtn : _btn, GUILayout.Height(48)))
+            {
+                UwbDisplayFit.SetMode(UwbDisplayFitMode.Adaptive);
+                _status = "显示模式：自适应分辨率（已保存）";
+            }
+
+            GUILayout.EndHorizontal();
+
+            GUILayout.Space(18);
             GUILayout.Label("帧率显示", _title);
             GUILayout.Label("在屏幕左上角显示当前帧率。", _label);
             GUILayout.Space(6);

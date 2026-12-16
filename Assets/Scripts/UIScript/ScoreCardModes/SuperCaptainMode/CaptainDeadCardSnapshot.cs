@@ -56,7 +56,8 @@ namespace LetsPiu.UI.ScoreCardCommon
                 return;
             }
 
-            int fullW = cam.pixelWidth, fullH = cam.pixelHeight;
+            // 相机视口可能不是整屏（固定 16:9 留黑边）。RT 取整屏大小，视口比例才与上屏一致。
+            int fullW = Screen.width, fullH = Screen.height;
             RectInt rect = GetCardPixelRect(cam, fullW, fullH);
             if (rect.width <= 0 || rect.height <= 0)
             {
