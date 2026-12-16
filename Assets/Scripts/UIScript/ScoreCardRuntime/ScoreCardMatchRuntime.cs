@@ -34,6 +34,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
 
         // 收到的消息先排队，到展示时刻再统一处理：血量、比分、击杀数、特效在同一帧更新，且与位置回放对齐
         readonly Queue<Pending> m_Pending = new Queue<Pending>(32);
+        readonly Dictionary<int, int> m_MultiKillVictims = new Dictionary<int, int>(8);
 
         // 战况同步中：MQTT 断开或长时间无 ScoreCard 消息 → 冻结场上人物 + 「战况同步中」遮罩；
         // 重连后 m_AwaitSnapshot，先等 S4/REFRESH_DATA/BEGIN_PLAY（或阶段重置）再恢复，暂存的旧命中整批丢弃。
@@ -306,6 +307,10 @@ namespace LetsPiu.UI.ScoreCardRuntime
                     if (combo != null)
                         UwbHighlightHost.EnsureOnHud()?.ShowComboTip(combo.mainPlayer?.ResolveDisplayName(), combo.comboCount);
                 }
+                else if (string.Equals(cmd.subCode, ScoreCardSubCode.MultiKill, StringComparison.OrdinalIgnoreCase))
+                {
+                    RememberMultiKillVictim(cmd);
+                }
                 return;
             }
 
@@ -328,6 +333,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 bool isRefresh = string.Equals(sub, ScoreCardSubCode.RefreshData, StringComparison.OrdinalIgnoreCase);
                 if (!isRefresh)
                 {
+                    m_MultiKillVictims.Clear();
                     VenueCombatFxPlayer.Current?.ClearAllBuffs();
                     UwbLastKillRecorder.Clear();
                     if (VenueTargetLights.Current != null)
@@ -584,6 +590,15 @@ namespace LetsPiu.UI.ScoreCardRuntime
             });
         }
 
+        void RememberMultiKillVictim(ScoreCardCommand cmd)
+        {
+            var notice = cmd.ToMultiKillEventData();
+            int shooterId = notice?.ResolveShooter()?.ResolvePlayerId() ?? 0;
+            int victimId = notice?.ResolveVictim()?.ResolvePlayerId() ?? 0;
+            if (shooterId > 0 && victimId > 0)
+                m_MultiKillVictims[shooterId] = victimId;
+        }
+
         void ApplyMultiKill(ScoreCardCommand cmd)
         {
             var match = ScoreCardMatchDataHub.Current;
@@ -599,6 +614,11 @@ namespace LetsPiu.UI.ScoreCardRuntime
 
             var shooter = multi.ResolveShooter();
             int id = shooter != null ? shooter.ResolvePlayerId() : 0;
+            // EVENT 只带连杀者，被击杀者在前一条 NOTICE 的 subPlayer 里，取之前记下的
+            int victimId = multi.ResolveVictim()?.ResolvePlayerId() ?? 0;
+            if (victimId <= 0 && m_MultiKillVictims.TryGetValue(id, out int noticeVictimId))
+                victimId = noticeVictimId;
+            m_MultiKillVictims.Remove(id);
             Emit(ScoreCardCombatCueType.MultiKill, id, 0, TeamOf(match, id));
             PushKillFeed(() =>
             {
@@ -606,7 +626,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 if (player == null)
                     return;
                 UwbKillFeedHost.Current?.AddOneHighlightInfo(player, multi.comboCount);
-                var victim = ScoreCardPlayerMergeUtil.FindPlayer(match, multi.ResolveVictim()?.ResolvePlayerId() ?? 0);
+                var victim = ScoreCardPlayerMergeUtil.FindPlayer(match, victimId);
                 UwbHighlightHost.EnsureOnHud()?.PlayCombo(multi.comboCount, player, victim);
                 UnityEngine.Object.FindObjectOfType<UwbGameHudPanel>(true)
                     ?.TryPlayCardExtraScore(id, multi.comboCount, multi.extraScore);
