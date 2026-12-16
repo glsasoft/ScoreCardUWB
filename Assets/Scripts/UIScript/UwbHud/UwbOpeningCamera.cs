@@ -1,10 +1,13 @@
 using UnityEngine;
+using UnityEngine.Animations;
+using UnityEngine.Playables;
 
 namespace LetsPiu.UI
 {
     /// <summary>
     /// 开赛运镜：赛前俯视 → Cam_red → Cam_blue → Cam_mid → 比赛斜视。
     /// 段与段之间用约 0.5 秒位姿插值，避免硬切跳帧。
+    /// 采样用 PlayableGraph：AnimationClip.SampleAnimation 在打包后对非 Legacy 片段不生效。
     /// </summary>
     public static class UwbOpeningCamera
     {
@@ -45,6 +48,12 @@ namespace LetsPiu.UI
         static Animator s_Animator;
         static bool s_AnimatorWasEnabled;
         static GameObject s_KeeperGo;
+
+        static PlayableGraph s_Graph;
+        static AnimationClipPlayable s_ClipPlayable;
+        static AnimationClip s_GraphClip;
+        static Animator s_SampleAnimator;
+        static bool s_SampleAnimatorAdded;
 
         public static bool IsPlaying => s_Playing;
 
@@ -275,8 +284,68 @@ namespace LetsPiu.UI
         {
             if (clip == null || s_Vcam == null)
                 return;
-            clip.SampleAnimation(s_Vcam.gameObject, Mathf.Clamp(time, 0f, clip.length));
+            EvaluateClip(clip, time);
             ApplyFov();
+        }
+
+        static void EvaluateClip(AnimationClip clip, float time)
+        {
+            time = Mathf.Clamp(time, 0f, clip.length);
+            if (!EnsureSampleGraph(clip))
+            {
+                clip.SampleAnimation(s_Vcam.gameObject, time);
+                return;
+            }
+
+            s_ClipPlayable.SetTime(time);
+            s_Graph.Evaluate(0f);
+        }
+
+        static bool EnsureSampleGraph(AnimationClip clip)
+        {
+            if (s_Graph.IsValid() && s_GraphClip == clip && s_SampleAnimator != null)
+                return true;
+
+            DestroySampleGraph();
+            if (s_Vcam == null)
+                return false;
+
+            if (s_SampleAnimator == null)
+            {
+                s_SampleAnimator = s_Vcam.GetComponent<Animator>();
+                s_SampleAnimatorAdded = false;
+                if (s_SampleAnimator == null)
+                {
+                    s_SampleAnimator = s_Vcam.gameObject.AddComponent<Animator>();
+                    s_SampleAnimatorAdded = true;
+                }
+            }
+
+            s_Graph = PlayableGraph.Create("UwbOpeningCameraSampler");
+            s_Graph.SetTimeUpdateMode(DirectorUpdateMode.Manual);
+            var output = AnimationPlayableOutput.Create(s_Graph, "Sample", s_SampleAnimator);
+            s_ClipPlayable = AnimationClipPlayable.Create(s_Graph, clip);
+            s_ClipPlayable.SetApplyFootIK(false);
+            output.SetSourcePlayable(s_ClipPlayable);
+            s_GraphClip = clip;
+            s_Graph.Play();
+            return true;
+        }
+
+        static void DestroySampleGraph()
+        {
+            if (s_Graph.IsValid())
+                s_Graph.Destroy();
+            s_GraphClip = null;
+        }
+
+        static void DestroySampler()
+        {
+            DestroySampleGraph();
+            if (s_SampleAnimatorAdded && s_SampleAnimator != null)
+                Object.Destroy(s_SampleAnimator);
+            s_SampleAnimator = null;
+            s_SampleAnimatorAdded = false;
         }
 
         struct Pose
@@ -301,7 +370,7 @@ namespace LetsPiu.UI
 
             Vector3 pos = s_Vcam.localPosition;
             Quaternion rot = s_Vcam.localRotation;
-            clip.SampleAnimation(s_Vcam.gameObject, Mathf.Clamp(time, 0f, clip.length));
+            EvaluateClip(clip, time);
             Pose p = CapturePose();
             s_Vcam.localPosition = pos;
             s_Vcam.localRotation = rot;
@@ -342,8 +411,11 @@ namespace LetsPiu.UI
             s_Animator = s_Vcam.GetComponent<Animator>();
             if (s_Animator == null)
                 s_Animator = s_Vcam.GetComponentInChildren<Animator>(true);
-            if (s_Animator == null)
+            if (s_Animator == null || s_Animator == s_SampleAnimator)
+            {
+                s_Animator = null;
                 return;
+            }
             s_AnimatorWasEnabled = s_Animator.enabled;
             s_Animator.enabled = false;
         }
@@ -353,6 +425,7 @@ namespace LetsPiu.UI
             if (s_Animator != null)
                 s_Animator.enabled = s_AnimatorWasEnabled;
             s_Animator = null;
+            DestroySampler();
         }
 
         static void EnsureKeeper()
