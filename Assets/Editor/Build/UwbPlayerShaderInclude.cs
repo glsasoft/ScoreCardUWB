@@ -7,28 +7,37 @@ using UnityEngine.Rendering;
 
 /// <summary>
 /// Player 不会像 Editor 那样按需编译 Hidden Shader / UI 变体。
-/// 打包前把 HUD 特效和 SoftMask 运行时 Shader 收进 Always Included 与 Preloaded Shaders。
+/// SoftMask 变体少，放进 Always Included。
+/// NBShader / ShaderGraph 变体空间过大，只预加载 HUD 实际用到的变体，避免打包时枚举全部组合。
 /// </summary>
 public sealed class UwbPlayerShaderInclude : IPreprocessBuildWithReport
 {
     const string HudVariantPath = "Assets/Graphics/ShaderVariantsCollect/UwbHudShaderVariants.shadervariants";
     const string SoftMaskVariantPath = "Assets/ProjectSettings/UISoftMaskProjectSettings.asset";
 
-    static readonly string[] ShaderNames =
+    static readonly string[] AlwaysIncludedShaderNames =
     {
         "Hidden/UI/SoftMask",
         "Hidden/UI/TerminalMaskingShape",
         "Hidden/UI/Default (SoftMaskable)",
+    };
+
+    static readonly string[] AlwaysIncludedShaderAssetPaths =
+    {
+        "Packages/com.coffee.softmask-for-ugui/Shaders/Hidden-UI-SoftMask.shader",
+        "Packages/com.coffee.softmask-for-ugui/Shaders/Hidden-UI-TerminalMaskingShape.shader",
+        "Packages/com.coffee.softmask-for-ugui/Shaders/Hidden-UI-Default-SoftMaskable.shader",
+    };
+
+    static readonly string[] VariantOnlyShaderNames =
+    {
         "Effects/NBShader(Legacy)",
         "VFX/PandaShaderSampleURPV1.0",
         "URP/Test/HP",
     };
 
-    static readonly string[] ShaderAssetPaths =
+    static readonly string[] VariantOnlyShaderAssetPaths =
     {
-        "Packages/com.coffee.softmask-for-ugui/Shaders/Hidden-UI-SoftMask.shader",
-        "Packages/com.coffee.softmask-for-ugui/Shaders/Hidden-UI-TerminalMaskingShape.shader",
-        "Packages/com.coffee.softmask-for-ugui/Shaders/Hidden-UI-Default-SoftMaskable.shader",
         "Packages/com.xuanxuan.nb.fx/NBShaders/Shader/ParticleBase.shader",
         "Assets/Effect/shader/PandaShader/PandaShaderSampleURPV1.0.shader",
         "Assets/Effect/shader/Test/HP.shader",
@@ -47,13 +56,14 @@ public sealed class UwbPlayerShaderInclude : IPreprocessBuildWithReport
     public static void EnsureFromMenu()
     {
         Ensure();
-        Debug.Log("[UwbPlayerShaderInclude] HUD / SoftMask Shader 已写入 Player 收录列表");
+        Debug.Log("[UwbPlayerShaderInclude] SoftMask 已写入 Always Included，HUD 特效变体已写入 Preloaded Shaders");
     }
 
     public static void Ensure()
     {
         ShaderVariantCollection hudVariants = EnsureHudVariants();
-        var shaders = CollectShaders();
+        var alwaysIncluded = CollectShaders(AlwaysIncludedShaderNames, AlwaysIncludedShaderAssetPaths);
+        var variantOnly = CollectShaders(VariantOnlyShaderNames, VariantOnlyShaderAssetPaths);
 
         var graphics = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset");
         if (graphics == null || graphics.Length == 0)
@@ -63,7 +73,9 @@ public sealed class UwbPlayerShaderInclude : IPreprocessBuildWithReport
         }
 
         var so = new SerializedObject(graphics[0]);
-        AddAlwaysIncluded(so.FindProperty("m_AlwaysIncludedShaders"), shaders);
+        SerializedProperty alwaysIncludedList = so.FindProperty("m_AlwaysIncludedShaders");
+        RemoveAlwaysIncluded(alwaysIncludedList, variantOnly);
+        AddAlwaysIncluded(alwaysIncludedList, alwaysIncluded);
         AddPreloaded(
             so.FindProperty("m_PreloadedShaders"),
             hudVariants,
@@ -73,13 +85,13 @@ public sealed class UwbPlayerShaderInclude : IPreprocessBuildWithReport
         AssetDatabase.SaveAssets();
     }
 
-    static List<Shader> CollectShaders()
+    static List<Shader> CollectShaders(string[] shaderNames, string[] shaderAssetPaths)
     {
         var shaders = new List<Shader>();
-        for (int i = 0; i < ShaderNames.Length; i++)
-            AddShader(shaders, Shader.Find(ShaderNames[i]));
-        for (int i = 0; i < ShaderAssetPaths.Length; i++)
-            AddShader(shaders, AssetDatabase.LoadAssetAtPath<Shader>(ShaderAssetPaths[i]));
+        for (int i = 0; i < shaderNames.Length; i++)
+            AddShader(shaders, Shader.Find(shaderNames[i]));
+        for (int i = 0; i < shaderAssetPaths.Length; i++)
+            AddShader(shaders, AssetDatabase.LoadAssetAtPath<Shader>(shaderAssetPaths[i]));
         return shaders;
     }
 
@@ -164,6 +176,23 @@ public sealed class UwbPlayerShaderInclude : IPreprocessBuildWithReport
             int index = list.arraySize;
             list.InsertArrayElementAtIndex(index);
             list.GetArrayElementAtIndex(index).objectReferenceValue = shader;
+        }
+    }
+
+    static void RemoveAlwaysIncluded(SerializedProperty list, List<Shader> shaders)
+    {
+        if (list == null || shaders == null)
+            return;
+
+        for (int i = list.arraySize - 1; i >= 0; i--)
+        {
+            Object value = list.GetArrayElementAtIndex(i).objectReferenceValue;
+            if (value == null || !shaders.Contains(value as Shader))
+                continue;
+
+            list.DeleteArrayElementAtIndex(i);
+            if (i < list.arraySize && list.GetArrayElementAtIndex(i).objectReferenceValue == null)
+                list.DeleteArrayElementAtIndex(i);
         }
     }
 

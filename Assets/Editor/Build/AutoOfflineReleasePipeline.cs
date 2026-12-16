@@ -83,6 +83,7 @@ public static class AutoOfflineReleasePipeline
         if (job == JobWindows)
         {
             ApplyWindowsScriptingBackendForCurrentEditor();
+            UwbPlayerShaderInclude.Ensure();
         }
         else if (job == JobLinuxX64)
         {

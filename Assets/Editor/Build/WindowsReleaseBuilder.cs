@@ -195,7 +195,7 @@ class WindowsReleaseVersionWindow : EditorWindow
             ? "当前为 Mac 编辑器，将使用 Mono。"
             : "当前为 Windows 编辑器，将使用 IL2CPP。";
         EditorGUILayout.HelpBox(
-            "将自动：切到 Windows → CreatBundle 离线全包（收集全部 Shader 变体）→ 打 Release。\n" +
+            "将自动：切到 Windows → 收录 HUD 预加载变体 → CreatBundle 离线全包 → 打 Release。\n" +
             "版本号写入 PlayerSettings.bundleVersion。Build 号仅用于 Windows 输出目录命名。\n" +
             backendHint,
             MessageType.Info);
