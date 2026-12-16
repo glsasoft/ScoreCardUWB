@@ -1249,8 +1249,14 @@
         #endif
 
         color = min(color,1000);
- 
-        
+
+        #ifdef UNITY_UI_CLIP_RECT
+        float2 uiClip = saturate(
+            (_ClipRect.zw - _ClipRect.xy - abs(input.positionOS.xy * 2.0 - _ClipRect.zw - _ClipRect.xy))
+            * 1000.0);
+        color.a *= uiClip.x * uiClip.y;
+        #endif
+
         return color;
     }
     

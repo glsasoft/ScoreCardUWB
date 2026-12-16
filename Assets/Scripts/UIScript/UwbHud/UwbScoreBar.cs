@@ -60,6 +60,9 @@ namespace LetsPiu.UI
             m_BlueHigh = Find("VFX_FightingScreen_Plater_Blue_High02");
 
             EnsureRootCanvas();
+            AlignHudCanvases();
+            RepairFillMask();
+            WarmupHudShaders();
             ResolveCanvases();
             ApplyCanvasOrder(force: true);
 
@@ -88,6 +91,8 @@ namespace LetsPiu.UI
         void OnEnable()
         {
             EnsureRootCanvas();
+            AlignHudCanvases();
+            RepairFillMask();
             ApplyCanvasOrder(force: true);
             StartCoroutine(KickEffectsAfterShown());
         }
@@ -103,6 +108,10 @@ namespace LetsPiu.UI
             RestartIfActive(m_RedHigh);
             RestartIfActive(m_BlueHigh);
             RestartIfActive(m_FillEffectRoot);
+            PlayParticles(m_RedNormal);
+            PlayParticles(m_BlueNormal);
+            PlayParticles(m_FillEffectRoot);
+            PlayParticles(m_Split);
         }
 
         static void RestartIfActive(GameObject go)
@@ -115,6 +124,7 @@ namespace LetsPiu.UI
         public void RefreshSorting()
         {
             EnsureRootCanvas();
+            AlignHudCanvases();
             ApplyCanvasOrder(force: true);
         }
 
@@ -135,8 +145,23 @@ namespace LetsPiu.UI
                 sb.Append($"splitLocal={m_Split.transform.localScale.x:0.#####} splitLossy={m_Split.transform.lossyScale.x:0.#####} splitActive={m_Split.activeInHierarchy} ");
             UIParticle[] particles = GetComponentsInChildren<UIParticle>(true);
             sb.Append($"uiParticles={particles.Length}");
-            for (int i = 0; i < particles.Length && i < 6; i++)
-                sb.Append($" [{particles[i].name} scale3D={particles[i].scale3D.x:0.#####} active={particles[i].gameObject.activeInHierarchy}]");
+            int loggedActive = 0;
+            for (int i = 0; i < particles.Length; i++)
+            {
+                if (!particles[i].gameObject.activeInHierarchy)
+                    continue;
+                sb.Append($" [{particles[i].name} scale3D={particles[i].scale3D.x:0.#####} active=True]");
+                loggedActive++;
+                if (loggedActive >= 8)
+                    break;
+            }
+
+            Canvas hudCanvas = m_RootCanvas != null ? m_RootCanvas : m_FillCanvas;
+            if (hudCanvas != null)
+            {
+                sb.Append($" gamma={hudCanvas.vertexColorAlwaysGammaSpace} channels={(int)hudCanvas.additionalShaderChannels}");
+            }
+
             Debug.Log(sb.ToString());
         }
 
@@ -259,6 +284,84 @@ namespace LetsPiu.UI
             if (root.GetComponent<UnityEngine.UI.GraphicRaycaster>() == null)
                 root.gameObject.AddComponent<UnityEngine.UI.GraphicRaycaster>();
             m_RootCanvas.overrideSorting = true;
+            AlignHudCanvases();
+        }
+
+        // Player 走 Offline AB，嵌套 Canvas 的通道和遮罩路径会和 Editor Simulate 不一致。
+        // TopBar / TopBarRoot 默认 shader channel 为 0，Panda 流光依赖的 TEXCOORD1 在包里会被丢掉。
+        void AlignHudCanvases()
+        {
+            Canvas root = null;
+            Canvas any = GetComponentInParent<Canvas>();
+            if (any != null)
+                root = any.rootCanvas;
+
+            bool gamma = root == null || root.vertexColorAlwaysGammaSpace;
+            AdditionalCanvasShaderChannels channels =
+                AdditionalCanvasShaderChannels.TexCoord1
+                | AdditionalCanvasShaderChannels.TexCoord2
+                | AdditionalCanvasShaderChannels.TexCoord3
+                | AdditionalCanvasShaderChannels.Normal
+                | AdditionalCanvasShaderChannels.Tangent;
+
+            AlignCanvas(m_RootCanvas, gamma, channels);
+            AlignCanvas(m_FillCanvas, gamma, channels);
+            AlignCanvas(topCanvas, gamma, channels);
+            Canvas self = GetComponent<Canvas>();
+            AlignCanvas(self, gamma, channels);
+        }
+
+        static void AlignCanvas(Canvas canvas, bool gamma, AdditionalCanvasShaderChannels channels)
+        {
+            if (canvas == null)
+                return;
+            canvas.vertexColorAlwaysGammaSpace = gamma;
+            canvas.additionalShaderChannels |= channels;
+        }
+
+        // SoftMask 在 Metal + Screen Space Camera 的 Player 上会把遮罩内粒子乘成全透明。
+        // 进度条 Mask 本身是矩形，改走 RectMask2D，粒子继续用原来的特效 Shader。
+        void RepairFillMask()
+        {
+            Transform mask = transform.Find("FillBg/Mask");
+            if (mask == null)
+                return;
+
+            Behaviour softMask = mask.GetComponent("SoftMask") as Behaviour;
+            if (softMask != null)
+                softMask.enabled = false;
+
+            if (mask.GetComponent<RectMask2D>() == null)
+                mask.gameObject.AddComponent<RectMask2D>();
+
+            MaskableGraphic[] graphics = mask.GetComponentsInChildren<MaskableGraphic>(true);
+            for (int i = 0; i < graphics.Length; i++)
+            {
+                if (graphics[i] != null)
+                    graphics[i].maskable = true;
+            }
+        }
+
+        static void WarmupHudShaders()
+        {
+            Shader.Find("Hidden/UI/SoftMask");
+            Shader.Find("Hidden/UI/TerminalMaskingShape");
+            Shader.Find("Hidden/UI/Default (SoftMaskable)");
+            Shader.Find("Effects/NBShader(Legacy)");
+            Shader.Find("VFX/PandaShaderSampleURPV1.0");
+            Shader.Find("URP/Test/HP");
+        }
+
+        static void PlayParticles(GameObject go)
+        {
+            if (go == null || !go.activeInHierarchy)
+                return;
+            ParticleSystem[] systems = go.GetComponentsInChildren<ParticleSystem>(true);
+            for (int i = 0; i < systems.Length; i++)
+            {
+                if (systems[i] != null && !systems[i].isPlaying)
+                    systems[i].Play(true);
+            }
         }
 
         static Transform FindTopBarRoot(Transform from)

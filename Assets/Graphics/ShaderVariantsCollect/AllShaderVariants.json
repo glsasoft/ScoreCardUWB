@@ -1,6 +1,6 @@
 {
-    "ShaderTotalCount": 49,
-    "VariantTotalCount": 101,
+    "ShaderTotalCount": 50,
+    "VariantTotalCount": 98,
     "ShaderVariantInfos": [
         {
             "AssetPath": "Assets/Art/Shaders/Character/Dead_Ghost_Dissolve.shader",
@@ -55,16 +55,10 @@
         {
             "AssetPath": "Assets/Art/Shaders/Character/XHHYCharacterUrp_Eye.shader",
             "ShaderName": "Universal Render Pipeline/NiloToon/XHHY_CharacterURP_Eye",
-            "ShaderVariantCount": 3,
+            "ShaderVariantCount": 2,
             "ShaderVariantElements": [
                 {
                     "PassType": 0,
-                    "Keywords": [
-                        ""
-                    ]
-                },
-                {
-                    "PassType": 13,
                     "Keywords": [
                         ""
                     ]
@@ -184,7 +178,7 @@
         {
             "AssetPath": "Assets/Art/Shaders/Scene/GLSA_Scene_EnvUnlit.shader",
             "ShaderName": "GLSA/Scene/EnvUnlit",
-            "ShaderVariantCount": 3,
+            "ShaderVariantCount": 2,
             "ShaderVariantElements": [
                 {
                     "PassType": 13,
@@ -196,12 +190,6 @@
                     "PassType": 13,
                     "Keywords": [
                         "_AERIALFOG_ON",
-                        "_ALPHATEST_ON"
-                    ]
-                },
-                {
-                    "PassType": 13,
-                    "Keywords": [
                         "_ALPHATEST_ON"
                     ]
                 }
@@ -223,14 +211,8 @@
         {
             "AssetPath": "Assets/Art/Shaders/Scene/GLSA_ScenePBR_DXT5nm.shader",
             "ShaderName": "GLSA/Scene/PBR_EnvStandard",
-            "ShaderVariantCount": 6,
+            "ShaderVariantCount": 4,
             "ShaderVariantElements": [
-                {
-                    "PassType": 13,
-                    "Keywords": [
-                        ""
-                    ]
-                },
                 {
                     "PassType": 13,
                     "Keywords": [
@@ -248,12 +230,6 @@
                         "_ALPHATEST_ON",
                         "_MAIN_LIGHT_SHADOWS_CASCADE",
                         "_SHADOWS_SOFT"
-                    ]
-                },
-                {
-                    "PassType": 13,
-                    "Keywords": [
-                        "_ALPHATEST_ON"
                     ]
                 },
                 {
@@ -273,17 +249,11 @@
         {
             "AssetPath": "Assets/Art/Shaders/Scene/Lit_Piu_TEST.shader",
             "ShaderName": "Piu/Lit_Piu_TEST",
-            "ShaderVariantCount": 8,
+            "ShaderVariantCount": 6,
             "ShaderVariantElements": [
                 {
                     "PassType": 13,
                     "Keywords": [
-                        ""
-                    ]
-                },
-                {
-                    "PassType": 13,
-                    "Keywords": [
                         "_ADDITIONAL_LIGHTS",
                         "_MAIN_LIGHT_SHADOWS_CASCADE"
                     ]
@@ -311,12 +281,6 @@
                         "_ALPHATEST_ON",
                         "_EMISSION",
                         "_MAIN_LIGHT_SHADOWS_CASCADE"
-                    ]
-                },
-                {
-                    "PassType": 13,
-                    "Keywords": [
-                        "_ALPHATEST_ON"
                     ]
                 },
                 {
@@ -376,7 +340,7 @@
         {
             "AssetPath": "Assets/Effect/shader/ASE/多功能材质_URP.shader",
             "ShaderName": "URP/多功能材质_URP",
-            "ShaderVariantCount": 2,
+            "ShaderVariantCount": 5,
             "ShaderVariantElements": [
                 {
                     "PassType": 13,
@@ -385,9 +349,31 @@
                     ]
                 },
                 {
+                    "PassType": 13,
+                    "Keywords": [
+                        "_USEDISSOLVE_ON",
+                        "_USETURBULENCE_ON"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "_USEDISSOLVE_ON",
+                        "_USERAMP_ON",
+                        "_USETURBULENCE_ON"
+                    ]
+                },
+                {
                     "PassType": 8,
                     "Keywords": [
                         ""
+                    ]
+                },
+                {
+                    "PassType": 8,
+                    "Keywords": [
+                        "_USEDISSOLVE_ON",
+                        "_USETURBULENCE_ON"
                     ]
                 }
             ]
@@ -443,7 +429,7 @@
         {
             "AssetPath": "Assets/Effect/shader/ShaderGraph/Fernel.shadergraph",
             "ShaderName": "ShaderGraph/Fernel",
-            "ShaderVariantCount": 3,
+            "ShaderVariantCount": 2,
             "ShaderVariantElements": [
                 {
                     "PassType": 13,
@@ -453,12 +439,6 @@
                         "_MAIN_LIGHT_SHADOWS_CASCADE",
                         "_RIMEMISSIONENABLED_ON",
                         "_SHADOWS_SOFT"
-                    ]
-                },
-                {
-                    "PassType": 13,
-                    "Keywords": [
-                        "_RIMEMISSIONENABLED_ON"
                     ]
                 },
                 {
@@ -753,6 +733,19 @@
             ]
         },
         {
+            "AssetPath": "Packages/com.unity.render-pipelines.core/Runtime/RenderPipelineResources/FallbackShader.shader",
+            "ShaderName": "Hidden/Core/FallbackError",
+            "ShaderVariantCount": 1,
+            "ShaderVariantElements": [
+                {
+                    "PassType": 0,
+                    "Keywords": [
+                        ""
+                    ]
+                }
+            ]
+        },
+        {
             "AssetPath": "Packages/com.unity.render-pipelines.universal/Shaders/Lit.shader",
             "ShaderName": "Universal Render Pipeline/Lit",
             "ShaderVariantCount": 5,
@@ -817,7 +810,7 @@
                 {
                     "PassType": 0,
                     "Keywords": [
-                        "_OUTPUT_DEPTH"
+                        ""
                     ]
                 }
             ]

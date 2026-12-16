@@ -61,7 +61,7 @@ ShaderVariantCollection:
   - first: {fileID: 4800000, guid: d6dae50ee9e1bfa4db75f19f99355220, type: 3}
     second:
       variants:
-      - keywords: _OUTPUT_DEPTH
+      - keywords: 
         passType: 0
   - first: {fileID: 4800000, guid: e6e9a19c3678ded42a3bc431ebef7dbd, type: 3}
     second:
@@ -113,15 +113,11 @@ ShaderVariantCollection:
         passType: 8
       - keywords: _ALPHATEST_ON
         passType: 8
-      - keywords: 
-        passType: 13
       - keywords: _ADDITIONAL_LIGHTS _ADDITIONAL_LIGHT_SHADOWS _ALPHATEST_ON _MAIN_LIGHT_SHADOWS_CASCADE
           _SHADOWS_SOFT
         passType: 13
       - keywords: _ADDITIONAL_LIGHTS _ADDITIONAL_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
           _SHADOWS_SOFT
-        passType: 13
-      - keywords: _ALPHATEST_ON
         passType: 13
   - first: {fileID: 4800000, guid: 650dd9526735d5b46b79224bc6e94025, type: 3}
     second:
@@ -183,8 +179,6 @@ ShaderVariantCollection:
         passType: 8
       - keywords: _ALPHATEST_ON
         passType: 8
-      - keywords: 
-        passType: 13
       - keywords: _ADDITIONAL_LIGHTS _ALPHATEST_ON _EMISSION _MAIN_LIGHT_SHADOWS_CASCADE
         passType: 13
       - keywords: _ADDITIONAL_LIGHTS _ALPHATEST_ON _MAIN_LIGHT_SHADOWS_CASCADE
@@ -192,8 +186,6 @@ ShaderVariantCollection:
       - keywords: _ADDITIONAL_LIGHTS _EMISSION _MAIN_LIGHT_SHADOWS_CASCADE
         passType: 13
       - keywords: _ADDITIONAL_LIGHTS _MAIN_LIGHT_SHADOWS_CASCADE
-        passType: 13
-      - keywords: _ALPHATEST_ON
         passType: 13
   - first: {fileID: -6465566751694194690, guid: 29c4798100bc7654d95191789568fd20,
       type: 3}
@@ -229,7 +221,13 @@ ShaderVariantCollection:
       variants:
       - keywords: 
         passType: 8
+      - keywords: _USEDISSOLVE_ON _USETURBULENCE_ON
+        passType: 8
       - keywords: 
+        passType: 13
+      - keywords: _USEDISSOLVE_ON _USERAMP_ON _USETURBULENCE_ON
+        passType: 13
+      - keywords: _USEDISSOLVE_ON _USETURBULENCE_ON
         passType: 13
   - first: {fileID: 4800000, guid: 9aded349bc62d2f48b747dd6b5faa660, type: 3}
     second:
@@ -249,8 +247,6 @@ ShaderVariantCollection:
         passType: 0
       - keywords: 
         passType: 8
-      - keywords: 
-        passType: 13
   - first: {fileID: -6465566751694194690, guid: f11b1293c66e20f48ac339d73963cd94,
       type: 3}
     second:
@@ -339,8 +335,6 @@ ShaderVariantCollection:
       - keywords: _ADDITIONAL_LIGHTS _ADDITIONAL_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
           _RIMEMISSIONENABLED_ON _SHADOWS_SOFT
         passType: 13
-      - keywords: _RIMEMISSIONENABLED_ON
-        passType: 13
   - first: {fileID: 4800000, guid: fee7443962ff48758fc3279a69891896, type: 3}
     second:
       variants:
@@ -348,12 +342,15 @@ ShaderVariantCollection:
         passType: 13
       - keywords: _AERIALFOG_ON _ALPHATEST_ON
         passType: 13
-      - keywords: _ALPHATEST_ON
-        passType: 13
   - first: {fileID: 4800000, guid: fe393ace9b354375a9cb14cdbbc28be4, type: 3}
     second:
       variants:
       - keywords: OUTLINE_ON
+        passType: 0
+  - first: {fileID: 4800000, guid: 36e335017ad71d54fbb10842863188ae, type: 3}
+    second:
+      variants:
+      - keywords: 
         passType: 0
   - first: {fileID: 4800000, guid: c4f5509486ecf1e4cb2d4529e11fa3ad, type: 3}
     second:

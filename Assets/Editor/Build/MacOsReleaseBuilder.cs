@@ -74,6 +74,7 @@ public static class MacOsReleaseBuilder
     {
         PlayerSettings.SetScriptingBackend(BuildTargetGroup.Standalone, ScriptingImplementation.Mono2x);
         PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.Standalone, MacBundleId);
+        UwbPlayerShaderInclude.Ensure();
         string archName = TrySetMacArchitectureArm64();
         Debug.Log(
             $"[MacOsReleaseBuilder] StandaloneOSX backend=Mono architecture={archName} bundleId={MacBundleId}");
