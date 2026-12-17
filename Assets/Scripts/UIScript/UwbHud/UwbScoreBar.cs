@@ -16,7 +16,7 @@ namespace LetsPiu.UI
         const float FullWidthHalf = 2195f;
 
         /// <summary>ScoreCardUnity 根画布缩放：10240x1440 参考分辨率 + 透视相机，1080 高屏幕上为 72.794 / 1440。</summary>
-        const float OriginalCanvasScale = 0.05055f;
+        internal const float OriginalCanvasScale = 0.05055f;
 
         /// <summary>分割线特效相对原版尺寸的比例。</summary>
         const float SplitEffectRatio = 0.375f;

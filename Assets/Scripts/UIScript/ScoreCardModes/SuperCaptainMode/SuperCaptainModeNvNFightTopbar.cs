@@ -48,6 +48,8 @@ namespace LetsPiu.UI.ScoreCardCommon
         bool? m_RedCaptainDead = null, m_BlueCaptainDead = null;
         bool? m_ForceRedCaptainDeadState = null, m_ForceBlueCaptainDeadState = null;
         Coroutine m_RedCaptainDeadCoroutine, m_BlueCaptainDeadCoroutine;
+        bool m_RedBgEffectDefaultActive, m_BlueBgEffectDefaultActive;
+        bool m_RedCardHiddenByAbsence, m_BlueCardHiddenByAbsence;
 
         void Awake()
         {
@@ -59,6 +61,8 @@ namespace LetsPiu.UI.ScoreCardCommon
                 ?.GetComponent<ScoreCardFightPlayerItem>();
             blueCaptainItem ??= transform.Find("TopCanvas/SuperCaptainFightPlayerItemBlue")
                 ?.GetComponent<ScoreCardFightPlayerItem>();
+            m_RedBgEffectDefaultActive = redCaptainBgEffect != null && redCaptainBgEffect.activeSelf;
+            m_BlueBgEffectDefaultActive = blueCaptainBgEffect != null && blueCaptainBgEffect.activeSelf;
         }
 
         protected override void OnEnable()
@@ -129,6 +133,13 @@ namespace LetsPiu.UI.ScoreCardCommon
             m_RedCaptain = redCaptain;
             m_BlueCaptain = blueCaptain;
 
+            ApplyCaptainPresence(redCaptainItem, redCaptainBgEffect, redCaptainDeadEffect,
+                redCaptain != null, m_RedBgEffectDefaultActive, ref m_RedCaptainDead,
+                ref m_ForceRedCaptainDeadState, ref m_RedCardHiddenByAbsence);
+            ApplyCaptainPresence(blueCaptainItem, blueCaptainBgEffect, blueCaptainDeadEffect,
+                blueCaptain != null, m_BlueBgEffectDefaultActive, ref m_BlueCaptainDead,
+                ref m_ForceBlueCaptainDeadState, ref m_BlueCardHiddenByAbsence);
+
             BindCaptainCard(redCaptainItem, redCaptain);
             BindCaptainCard(blueCaptainItem, blueCaptain);
 
@@ -150,6 +161,41 @@ namespace LetsPiu.UI.ScoreCardCommon
             {
                 ScoreCardMatchCountdown.Attach(gameObject, timeText, matchData, ":");
             }
+        }
+
+        // 没有队长数据时预制体里是假数据，隐藏卡片及其背景/阵亡特效；有队长再恢复。
+        // 血量、名字、编号等运行时被提到 upperCanvas 下，不能靠停用卡片节点隐藏，
+        // 这里复用卡片自带的 SetHiddenByDeathEffect（逐个处理这些脱离出去的部件）。
+        static void ApplyCaptainPresence(
+            ScoreCardFightPlayerItem item,
+            GameObject bgEffect,
+            GameObject deadEffect,
+            bool hasCaptain,
+            bool bgEffectDefaultActive,
+            ref bool? deadState,
+            ref bool? forceDeadState,
+            ref bool hiddenByAbsence)
+        {
+            if (item == null) return;
+
+            if (hasCaptain)
+            {
+                if (hiddenByAbsence)
+                {
+                    hiddenByAbsence = false;
+                    item.SetHiddenByDeathEffect(false);
+                    bgEffect.SafeSetActive(bgEffectDefaultActive);
+                }
+
+                return;
+            }
+
+            item.SetHiddenByDeathEffect(true);
+            hiddenByAbsence = true;
+            bgEffect.SafeSetActive(false);
+            deadEffect.SafeSetActive(false);
+            deadState = null;
+            forceDeadState = null;
         }
 
         static ScoreCardPlayer FindCaptain(List<ScoreCardPlayer> players)

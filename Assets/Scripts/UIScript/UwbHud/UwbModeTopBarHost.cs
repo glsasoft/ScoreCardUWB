@@ -146,6 +146,7 @@ namespace LetsPiu.UI
                 go.name = prefab.name;
                 RemoveStrayComponents(go);
                 AlignToScoreBar(go.transform as RectTransform);
+                FitParticles(go);
 
                 var bar = go.GetComponent<ScoreCardTopBarBase>();
                 if (bar == null)
@@ -178,6 +179,15 @@ namespace LetsPiu.UI
                 rt.anchoredPosition = Vector2.zero;
                 rt.localScale = Vector3.one * 0.36f;
             }
+        }
+
+        /// <summary>顶栏缩小后，Local 缩放模式的普通粒子要跟着按比例缩小，见 UwbTopBarParticleFit。</summary>
+        static void FitParticles(GameObject go)
+        {
+            var fit = go.GetComponent<UwbTopBarParticleFit>();
+            if (fit == null)
+                fit = go.AddComponent<UwbTopBarParticleFit>();
+            fit.Fit();
         }
 
         static void RemoveStrayComponents(GameObject go)
