@@ -706,6 +706,29 @@ namespace LetsPiu.UI
 
             m_UnifiedEntries.Sort((a, b) => a.sortKey.CompareTo(b.sortKey));
 
+            // 与 S4 页一致：有人在挑战时只有他是上场中；前一位已离场时，服务器数组顺序里第一个没结束的玩家就是准备上场的那位
+            int nextUpId = 0;
+            if (range && match?.playerList != null)
+            {
+                int firstUnfinished = 0;
+                foreach (ScoreCardPlayer p in match.playerList)
+                {
+                    if (p == null || p.rangeStatus == 3 || p.rangeStatus == 4)
+                        continue;
+                    if (p.rangeStatus == 2)
+                    {
+                        firstUnfinished = 0;
+                        nextUpId = 0;
+                        break;
+                    }
+
+                    if (firstUnfinished == 0)
+                        firstUnfinished = p.id;
+                }
+
+                nextUpId = firstUnfinished;
+            }
+
             int capacity = slots * 2;
             int n = Mathf.Min(m_UnifiedEntries.Count, capacity);
             int rows = Mathf.Max(1, m_LayoutRows);
@@ -743,7 +766,7 @@ namespace LetsPiu.UI
 
                 item.Apply(e.hud);
                 if (range)
-                    ApplyRangeCard(item, e.card);
+                    ApplyRangeCard(item, e.card, nextUpId > 0 && e.hud.number == nextUpId);
                 else
                 {
                     // 全员红队：用积分模式同款红色圆角描边，不加底部色条
@@ -961,11 +984,24 @@ namespace LetsPiu.UI
             return cards != null && index < cards.Length ? cards[index] : null;
         }
 
-        void ApplyRangeCard(UwbPlayerCardItem item, ScoreCardPlayer sc)
+        // 边框三种状态：未上场灰、上场中或准备上场金黄、已结束绿
+        static readonly Color RangeBorderWaiting = new Color(0.55f, 0.6f, 0.68f);
+        static readonly Color RangeBorderActive = new Color(1f, 0.8f, 0.15f);
+        static readonly Color RangeBorderDone = new Color(0.3f, 0.85f, 0.45f);
+
+        void ApplyRangeCard(UwbPlayerCardItem item, ScoreCardPlayer sc, bool nextUp)
         {
             string text = "等待上场";
             float alpha = 0.6f;
             float scale = 1f;
+            Color border = RangeBorderWaiting;
+            if (nextUp)
+            {
+                text = "准备上场";
+                alpha = 1f;
+                border = RangeBorderActive;
+            }
+
             if (sc != null)
             {
                 switch (sc.rangeStatus)
@@ -974,8 +1010,10 @@ namespace LetsPiu.UI
                         text = "挑战中";
                         alpha = 1f;
                         scale = 1.12f;
+                        border = RangeBorderActive;
                         break;
                     case 3:
+                        border = RangeBorderDone;
                         alpha = 0.9f;
                         long ms = sc.finalScoreMs ?? sc.elapsedMs ?? 0L;
                         text = sc.endReason == 1 || sc.endReason == null
@@ -983,6 +1021,7 @@ namespace LetsPiu.UI
                             : (string.IsNullOrEmpty(sc.endReasonDesc) ? "未清场" : sc.endReasonDesc);
                         break;
                     case 4:
+                        border = RangeBorderDone;
                         alpha = 0.5f;
                         text = "已弃权";
                         break;
@@ -990,7 +1029,7 @@ namespace LetsPiu.UI
             }
 
             item.Rect.localScale = m_BaseScale * scale;
-            item.SetOverride(text, alpha, null);
+            item.SetOverride(text, alpha, border);
         }
 
         void UpdateRosterMode(int rosterCount)
