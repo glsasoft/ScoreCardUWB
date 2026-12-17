@@ -128,6 +128,23 @@ namespace LetsPiu.Character
                     // venueTeam=受害者队伍：红受害者→蓝炮，蓝受害者→红炮
                     PlayTowerShot(venueTeam, targetId, lethal: true);
                     break;
+                case "RangeLightHit":
+                    // actorId 是竞速靶短编号：子弹从这盏灯飞向被击中的玩家，到了再播受击
+                    AfterFlight(FireFromRangeLight(actorId, targetId), () =>
+                    {
+                        PlayAtPlayer(targetId, "Attack/Man/VFX_UWB_2.5DView_Attack_Behit01");
+                        if (targetId > 0 && TryFindView(targetId, out VenuePlayerView rangeHitView))
+                            rangeHitView.FlashHit();
+                    });
+                    break;
+                case "RangeLightKill":
+                    AfterFlight(FireFromRangeLight(actorId, targetId), () =>
+                    {
+                        PlayAtPlayer(targetId, "Attack/Man/VFX_UWB_2.5DView_Attack_Dead");
+                        TryToggleChild(targetId, "VFX_UWB_2.5DView_Attack_Dead", true);
+                    });
+                    ClearBuff(targetId);
+                    break;
                 case "Revive":
                     // 复活特效只在己方复活区地板上播，同队短时间内多人复活只播一次；玩家脚下什么都不播
                     PlayRebornAtRespawn(actorId, venueTeam);
@@ -222,6 +239,9 @@ namespace LetsPiu.Character
         // 美术预制体的粒子都不循环，播完整套后重新播一遍，直到被清除
         void Update()
         {
+            if (_rangeShooter > 0 && Time.time >= _rangeShotAt + RangeShotWaitSec)
+                FirePendingRangeShot(null);
+
             if (_buffs.Count == 0)
                 return;
 
@@ -296,6 +316,11 @@ namespace LetsPiu.Character
                 }
             }
 
+            return FireFrom(shooter, aimPoint, face, attackFxPath, red);
+        }
+
+        float FireFrom(VenuePlayerView shooter, Vector3 aimPoint, Quaternion? face, string attackFxPath, bool red)
+        {
             // 枪焰挂在美术挂点 Point003 上；找不到才退回角色根
             Transform muzzleTf = shooter.MuzzleTransform;
             Transform fxParent = muzzleTf != null ? muzzleTf : shooter.transform;
@@ -303,6 +328,72 @@ namespace LetsPiu.Character
             shooter.FireToward(aimPoint);
 
             return VenueBulletTracer.Instance.Fire(shooter.MuzzleWorldPosition, aimPoint, red);
+        }
+
+        // 靶灯打玩家的弹道，返回飞行时长；找不到灯或玩家时为 0
+        float FireFromRangeLight(int lightShortCode, int victimId)
+        {
+            VenueTargetLights lights = VenueTargetLights.Current;
+            if (lights == null || !lights.TryGetLightPosition(lightShortCode, out Vector3 lightPos)
+                || victimId <= 0 || !TryFindView(victimId, out VenuePlayerView victim))
+                return 0f;
+            return VenueBulletTracer.Instance.Fire(
+                lightPos + Vector3.up * 0.8f, victim.transform.position + Vector3.up * 1.2f, true);
+        }
+
+        // 竞速靶场：RANGE_SHOOT 不带打中哪盏灯，紧跟着的竞速靶熄灭才说明打中了哪盏
+        const float RangeShotWaitSec = 0.15f;
+        int _rangeShooter;
+        bool _rangeShooterRed;
+        float _rangeShotAt;
+
+        /// <summary>记下竞速靶场的一次开枪，等熄灭的靶灯来定弹道终点；等不到就朝前打空。</summary>
+        public void QueueRangeShot(int shooterId, bool red)
+        {
+            if (_rangeShooter > 0)
+                FirePendingRangeShot(null);
+            _rangeShooter = shooterId;
+            _rangeShooterRed = red;
+            _rangeShotAt = Time.time;
+        }
+
+        /// <summary>竞速靶熄灭：有待定的开枪就打向这盏灯，返回弹道飞行时长；没有待定开枪返回 -1。</summary>
+        public float ResolveRangeShot(Vector3 lightWorldPos)
+        {
+            if (_rangeShooter <= 0)
+                return -1f;
+            return FirePendingRangeShot(lightWorldPos + Vector3.up * 0.8f);
+        }
+
+        float FirePendingRangeShot(Vector3? target)
+        {
+            int shooterId = _rangeShooter;
+            _rangeShooter = 0;
+            if (!TryFindView(shooterId, out VenuePlayerView shooter))
+                return 0f;
+
+            Vector3 aimPoint = shooter.transform.position + shooter.transform.forward * 8f + Vector3.up * 1.2f;
+            Quaternion? face = null;
+            if (target.HasValue)
+            {
+                aimPoint = target.Value;
+                Vector3 flat = aimPoint - shooter.transform.position;
+                flat.y = 0f;
+                if (flat.sqrMagnitude > 0.0001f)
+                {
+                    face = Quaternion.LookRotation(flat.normalized, Vector3.up);
+                    shooter.AimAt(aimPoint);
+                }
+            }
+
+            return FireFrom(
+                shooter,
+                aimPoint,
+                face,
+                _rangeShooterRed
+                    ? "Attack/Man/VFX_UWB_2.5DView_Man_Attack_Red"
+                    : "Attack/Man/VFX_UWB_2.5DView_Man_Attack_Blue",
+                _rangeShooterRed);
         }
 
         /// <summary>最后击杀回顾用：演员不在 VenuePlayerSync 里，直接按 Transform 播枪口特效。</summary>

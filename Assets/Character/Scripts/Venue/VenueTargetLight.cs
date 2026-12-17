@@ -66,26 +66,77 @@ namespace LetsPiu.Character
         {
             Role = role;
             if (role != VenueTargetLightRole.None)
-                ApplyColor(VenueTargetLightConfig.IsRed(role));
+                ApplyColor(VenueTargetLightConfig.IsRed(role), m_ServerColor);
         }
 
-        void ApplyColor(bool red)
+        /// <summary>
+        /// 按服务器颜色码上色：0 白 1 红 2 绿 3 蓝 4 黄 5 紫 6 冰蓝 7 粉。
+        /// 熄灭时服务器颜色是白，灯本来就不亮，保留熄灭前的颜色给破散特效和下次点亮前的过渡。
+        /// </summary>
+        public void SetServerColor(int color, bool lit)
         {
-            if (m_HasColor && m_Red == red)
+            if (!lit || color < 0 || color > 7)
                 return;
-            Material source = red ? m_Catalog.targetLightRed : m_Catalog.targetLightBlue;
+            m_ServerColor = color;
+            if (Role != VenueTargetLightRole.None)
+                ApplyColor(VenueTargetLightConfig.IsRed(Role), color);
+        }
+
+        /// <summary>新一局回到默认分配：没有服务器颜色前按作用显示红 / 蓝。</summary>
+        public void ClearServerColor()
+        {
+            m_ServerColor = -1;
+        }
+
+        // 美术只给了红、蓝两套纯色材质：其他颜色从红色材质复制后改底色和发光色，发光强度沿用原材质
+        static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+        static readonly int ColorId = Shader.PropertyToID("_Color");
+        int m_ServerColor = -1;
+        int m_Tint = -1;
+
+        // red 是作用的红蓝（结构条颜色用）；color 为 -1 时按作用选红 / 蓝材质
+        void ApplyColor(bool red, int color = -1)
+        {
+            if (m_HasColor && m_Red == red && m_Tint == color)
+                return;
+            bool blueFace = color < 0 ? !red : color == 3 || color == 6;
+            Material source = blueFace ? m_Catalog.targetLightBlue : m_Catalog.targetLightRed;
             if (m_Renderer == null || source == null)
                 return;
             m_HasColor = true;
             m_Red = red;
-            m_BreakPrefab = red ? m_Catalog.targetLightBreakRed : m_Catalog.targetLightBreakBlue;
+            m_Tint = color;
+            m_BreakPrefab = blueFace ? m_Catalog.targetLightBreakBlue : m_Catalog.targetLightBreakRed;
             if (m_Face != null)
                 Destroy(m_Face);
             m_Face = new Material(source);
             m_BaseEmission = source.GetColor(EmissionId);
+            Color emission, baseColor;
+            if (TryTint(color, out emission, out baseColor))
+            {
+                float intensity = Mathf.Max(m_BaseEmission.r, Mathf.Max(m_BaseEmission.g, m_BaseEmission.b));
+                m_BaseEmission = emission * intensity;
+                if (m_Face.HasProperty(BaseColorId)) m_Face.SetColor(BaseColorId, baseColor);
+                if (m_Face.HasProperty(ColorId)) m_Face.SetColor(ColorId, baseColor);
+            }
             Material[] mats = m_Renderer.sharedMaterials;
             mats[Mathf.Min(2, mats.Length - 1)] = m_Face;
             m_Renderer.sharedMaterials = mats;
+        }
+
+        // 红、蓝直接用美术材质，返回 false
+        static bool TryTint(int color, out Color emission, out Color baseColor)
+        {
+            switch (color)
+            {
+                case 0: emission = new Color(1f, 1f, 1f); baseColor = Color.white; return true;
+                case 2: emission = new Color(0f, 1f, 0.15f); baseColor = new Color(0.6f, 1f, 0.6f); return true;
+                case 4: emission = new Color(1f, 0.75f, 0f); baseColor = new Color(1f, 0.95f, 0.6f); return true;
+                case 5: emission = new Color(0.6f, 0f, 1f); baseColor = new Color(0.85f, 0.6f, 1f); return true;
+                case 6: emission = new Color(0f, 0.8f, 1f); baseColor = new Color(0.6f, 0.95f, 1f); return true;
+                case 7: emission = new Color(1f, 0.2f, 0.6f); baseColor = new Color(1f, 0.7f, 0.85f); return true;
+                default: emission = baseColor = Color.white; return false;
+            }
         }
 
         /// <summary>BUFF 灯当前血量；max 小于等于 0 表示这个灯没有结构条。</summary>

@@ -7,6 +7,9 @@ namespace LetsPiu.UI.ScoreCardRuntime
         /// <summary>防御靶灯击中（未击杀）：大炮转向+开火。</summary>
         TowerHit,
         TowerKill,
+        /// <summary>竞速靶灯击中挑战者（未击杀）。</summary>
+        RangeLightHit,
+        RangeLightKill,
         Revive,
         BuffRed,
         BuffBlue,

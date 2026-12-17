@@ -139,6 +139,15 @@ namespace LetsPiu.Character
             return 0;
         }
 
+        public bool TryGetLightPosition(int shortCode, out Vector3 pos)
+        {
+            pos = Vector3.zero;
+            if (!m_Lights.TryGetValue(NoOfShortCode(shortCode), out VenueTargetLight light))
+                return false;
+            pos = light.transform.position;
+            return true;
+        }
+
         /// <summary>
         /// 处理服务器下发的靶灯状态：type/teamType 定作用，lightState 定亮灭，
         /// 亮着时血量下降视为被击中短闪，BUFF/竞速靶由亮变灭视为被打碎。
@@ -169,6 +178,7 @@ namespace LetsPiu.Character
             bool wasLit = light.Lit && light.Role != VenueTargetLightRole.None;
             light.SetRole(role);
             bool lit = d.lightState != 0;
+            light.SetServerColor(d.color, lit);
             bool breakable = role == VenueTargetLightRole.BuffRed || role == VenueTargetLightRole.BuffBlue
                              || role == VenueTargetLightRole.Range;
             if (!lit && wasLit && breakable && !MatchEnding)
@@ -338,6 +348,7 @@ namespace LetsPiu.Character
         {
             foreach (var kv in m_Lights)
             {
+                kv.Value.ClearServerColor();
                 kv.Value.SetRole(VenueTargetLightConfig.DefaultRole(kv.Key, m_RangeMode));
                 kv.Value.Lit = true;
             }

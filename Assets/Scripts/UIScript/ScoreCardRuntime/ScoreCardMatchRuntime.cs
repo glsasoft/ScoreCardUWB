@@ -142,6 +142,8 @@ namespace LetsPiu.UI.ScoreCardRuntime
                     break;
                 case ScoreCardCombatCueType.TowerHit:
                 case ScoreCardCombatCueType.TowerKill:
+                case ScoreCardCombatCueType.RangeLightHit:
+                case ScoreCardCombatCueType.RangeLightKill:
                     UwbSfxPlayer.Play(UwbSfxPlayer.Id.Au04Hit);
                     break;
                 case ScoreCardCombatCueType.Revive:
@@ -311,6 +313,18 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 {
                     RememberMultiKillVictim(cmd);
                 }
+                // 竞速靶场开枪只有 NOTICE；和 RANGE_HIT 一样只用到 mainPlayer
+                else if (IsSpeedShooting
+                         && string.Equals(cmd.subCode, ScoreCardSubCode.RangeShoot, StringComparison.OrdinalIgnoreCase))
+                {
+                    int shooterId = cmd.ToRangeHitEventData()?.mainPlayer?.ResolvePlayerId() ?? 0;
+                    var match = ScoreCardMatchDataHub.Current;
+                    if (shooterId > 0)
+                    {
+                        VenueCombatFxPlayer.Current?.QueueRangeShot(shooterId, TeamOf(match, shooterId) == 1);
+                        UwbSfxPlayer.Play(UwbSfxPlayer.Id.Au03Shoot);
+                    }
+                }
                 return;
             }
 
@@ -428,7 +442,17 @@ namespace LetsPiu.UI.ScoreCardRuntime
 
             if (string.Equals(sub, ScoreCardSubCode.TargetLightState, StringComparison.OrdinalIgnoreCase))
             {
-                VenueTargetLights.Current?.ApplyServerState(cmd.ToTargetLightStateEventData());
+                var lightState = cmd.ToTargetLightStateEventData();
+                var lights = VenueTargetLights.Current;
+                // 竞速靶被打灭：玩家朝这盏灯开枪，子弹飞到再碎
+                float flight = -1f;
+                if (lights != null && lightState != null && lightState.type == ScoreCardTargetLightType.RangeTarget
+                    && lightState.lightState == 0 && lights.TryGetLightPosition(lightState.shortCode, out Vector3 lightPos))
+                    flight = VenueCombatFxPlayer.Current?.ResolveRangeShot(lightPos) ?? -1f;
+                if (flight > 0f)
+                    StartCoroutine(ApplyLightStateLater(lightState, flight));
+                else
+                    lights?.ApplyServerState(lightState);
                 return;
             }
 
@@ -442,6 +466,13 @@ namespace LetsPiu.UI.ScoreCardRuntime
             {
                 ApplyBuffCaptured(cmd, isRed: false);
             }
+        }
+
+        System.Collections.IEnumerator ApplyLightStateLater(ScoreCardTargetLightStateEventData d, float delay)
+        {
+            yield return new WaitForSeconds(delay);
+            UwbSfxPlayer.Play(UwbSfxPlayer.Id.Au04Hit);
+            VenueTargetLights.Current?.ApplyServerState(d);
         }
 
         const float ReturnToPreMatchDelaySeconds = 3.5f;
@@ -527,6 +558,12 @@ namespace LetsPiu.UI.ScoreCardRuntime
                     if (shoot.light != null && shoot.light.teamType.HasValue)
                         victimVenue = shoot.light.teamType.Value == 0 ? 0 : 1;
                     Emit(ScoreCardCombatCueType.TowerHit, 0, victimId, victimVenue);
+                }
+                else if (shoot.light?.type == ScoreCardTargetLightType.RangeTarget && victimId > 0)
+                {
+                    // 倒地、变灰跟血量走，SyncCombatFromMatch 已同步；这里补受击与死亡特效
+                    Emit(kill ? ScoreCardCombatCueType.RangeLightKill : ScoreCardCombatCueType.RangeLightHit,
+                        shoot.light.shortCode, victimId, TeamOf(match, victimId));
                 }
 
                 return;
