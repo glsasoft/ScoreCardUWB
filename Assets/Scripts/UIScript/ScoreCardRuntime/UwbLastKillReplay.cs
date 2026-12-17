@@ -102,6 +102,10 @@ namespace LetsPiu.UI.ScoreCardRuntime
 
         static Clip s_Kill = new Clip(0, 0);
         static Clip s_Hit = new Clip(0, 0);
+        // 竞速靶场：最后一次打灭靶灯，射击者位姿封存在 s_Range，靶灯短编号和位置单独记
+        static Clip s_Range = new Clip(0, 0);
+        static int s_RangeLightCode;
+        static Vector3 s_RangeLightPos;
         static readonly Dictionary<int, Ring> s_Rings = new Dictionary<int, Ring>(32);
         static readonly List<VenuePlayerView> s_Views = new List<VenuePlayerView>(16);
         static readonly List<int> s_ScratchIds = new List<int>(32);
@@ -126,7 +130,84 @@ namespace LetsPiu.UI.ScoreCardRuntime
         {
             s_Kill = new Clip(0, 0);
             s_Hit = new Clip(0, 0);
+            ClearRange();
             s_Rings.Clear();
+        }
+
+        /// <summary>竞速靶场打灭靶灯：封存射击者当时的位姿和靶灯位置，结束回顾用。</summary>
+        public static void RecordRangeShot(int shooterId, int lightShortCode, Vector3 lightPos)
+        {
+            if (shooterId <= 0 || lightShortCode <= 0)
+                return;
+            Seal(ref s_Range, shooterId, -1, keepPost: false);
+            s_RangeLightCode = lightShortCode;
+            s_RangeLightPos = lightPos;
+        }
+
+        public static int RangeLightCode => s_RangeLightCode;
+
+        // 靶灯击杀玩家：记下是哪盏灯、被击杀者和他倒下时的位置
+        static int s_DeathLightCode;
+        static Vector3 s_DeathLightPos;
+        static int s_DeathVictimId;
+        static Vector3 s_DeathVictimPos;
+
+        public static void RecordLightKill(int lightShortCode, Vector3 lightPos, int victimId)
+        {
+            if (lightShortCode <= 0 || victimId <= 0)
+                return;
+            var sync = VenuePlayerSync.Current;
+            if (sync == null || !sync.TryGetWorldPose(victimId, out Vector3 vp, out _, out _))
+                return;
+            s_DeathLightCode = lightShortCode;
+            s_DeathLightPos = lightPos;
+            s_DeathVictimId = victimId;
+            s_DeathVictimPos = vp;
+        }
+
+        /// <summary>每位玩家上场时清掉上一位的记录，避免把上一位的命中当成这一位的。</summary>
+        public static void ClearRange()
+        {
+            s_Range = new Clip(0, 0);
+            s_RangeLightCode = 0;
+            s_DeathLightCode = 0;
+            s_DeathVictimId = 0;
+        }
+
+        /// <summary>该玩家本回合最后一次打灭的靶灯：射击者位置取开枪当时，没有封存就取现在场上位置。</summary>
+        public static bool TryPickRangeHit(out int shooterId, out int victimId, out Vector3 shooterPos, out Vector3 victimPos, out string source, out bool recordedLocal, out int lightCode)
+        {
+            victimId = -1;
+            victimPos = s_RangeLightPos;
+            lightCode = s_RangeLightCode;
+            source = "最后命中靶灯";
+            shooterId = s_Range.shooterId;
+            shooterPos = Vector3.zero;
+            recordedLocal = false;
+            if (shooterId <= 0 || lightCode <= 0)
+                return false;
+            recordedLocal = s_Range.shooterTrack.Count > 0;
+            if (recordedLocal)
+            {
+                shooterPos = s_Range.shooterPos;
+                return true;
+            }
+
+            var sync = VenuePlayerSync.Current;
+            return sync != null && sync.TryGetWorldPose(shooterId, out shooterPos, out _, out _);
+        }
+
+        /// <summary>该玩家本回合被靶灯击杀：射击者是靶灯（shooterId 为 -1）。</summary>
+        public static bool TryPickLightKill(out int shooterId, out int victimId, out Vector3 shooterPos, out Vector3 victimPos, out string source, out bool recordedLocal, out int lightCode)
+        {
+            shooterId = -1;
+            victimId = s_DeathVictimId;
+            shooterPos = s_DeathLightPos;
+            victimPos = s_DeathVictimPos;
+            lightCode = s_DeathLightCode;
+            source = "靶灯击杀";
+            recordedLocal = true;
+            return victimId > 0 && lightCode > 0;
         }
 
         public static void RecordKill(int shooterId, int victimId)
@@ -369,6 +450,8 @@ namespace LetsPiu.UI.ScoreCardRuntime
         /// <summary>回顾用队伍色：优先封存值，场上找不到人也不丢颜色。</summary>
         public static int TeamOfView(int id)
         {
+            if (s_Range.shooterId == id)
+                return s_Range.shooterTeam;
             if (s_Kill.shooterId == id)
                 return s_Kill.shooterTeam;
             if (s_Kill.victimId == id)
@@ -420,17 +503,41 @@ namespace LetsPiu.UI.ScoreCardRuntime
         static Animator s_VcamAnimator;
         static bool s_VcamAnimatorWasOn;
         static bool s_Active;
+        static int s_LightNo;
+        static bool s_LightWasLit;
+        const float LightBreakDelay = 0.2f;
 
         public static bool IsActive => s_Active;
 
-        public static IEnumerator Play()
+        /// <summary>比赛结束的最后击杀回顾（非竞速模式）。</summary>
+        public static IEnumerator Play() => Run(0);
+
+        /// <summary>竞速靶场：玩家打灭最后一盏靶灯，镜头从玩家枪口飞向靶灯。</summary>
+        public static IEnumerator PlayRangeHit() => Run(1);
+
+        /// <summary>竞速靶场：玩家被靶灯击杀，靶灯作为射击者，子弹飞向玩家，玩家倒地。</summary>
+        public static IEnumerator PlayLightKill() => Run(2);
+
+        // mode：0 玩家击杀玩家；1 玩家打靶灯；2 靶灯击杀玩家
+        static IEnumerator Run(int mode)
         {
             VenuePlayerSync sync = VenuePlayerSync.Current;
             if (sync == null || sync.modelPrefab == null)
                 yield break;
             if (!UwbOpeningCamera.TryGetCamera(out Transform vcam, out Camera cam))
                 yield break;
-            if (!UwbLastKillRecorder.TryPick(out int shooterId, out int victimId, out Vector3 sPos, out Vector3 vPos, out string source, out bool recordedLocal))
+            int shooterId, victimId, lightCode = 0;
+            Vector3 sPos, vPos;
+            string source;
+            bool recordedLocal;
+            bool ok;
+            if (mode == 1)
+                ok = UwbLastKillRecorder.TryPickRangeHit(out shooterId, out victimId, out sPos, out vPos, out source, out recordedLocal, out lightCode);
+            else if (mode == 2)
+                ok = UwbLastKillRecorder.TryPickLightKill(out shooterId, out victimId, out sPos, out vPos, out source, out recordedLocal, out lightCode);
+            else
+                ok = UwbLastKillRecorder.TryPick(out shooterId, out victimId, out sPos, out vPos, out source, out recordedLocal);
+            if (!ok)
                 yield break;
 
             Debug.Log($"[最后击杀回顾] 来源={source} 射击者={shooterId} 被击杀者={victimId} 本场记录={recordedLocal}");
@@ -445,8 +552,12 @@ namespace LetsPiu.UI.ScoreCardRuntime
             HideLiveWorld();
             HideHud();
             // HighlightHost 在 HideHud 时保留，标题条叠在回顾画面上
+            // 靶灯一方没有临时演员：atLight 被打的是靶灯，fromLight 开枪的是靶灯
+            bool atLight = mode == 1;
+            bool fromLight = mode == 2;
             UwbHighlightHost.EnsureOnHud()?.ShowLastKill(
-                ResolvePlayerName(shooterId), ResolvePlayerName(victimId));
+                fromLight ? "靶灯" : ResolvePlayerName(shooterId),
+                atLight ? "靶灯" : ResolvePlayerName(victimId));
             s_VcamAnimator = vcam.GetComponentInChildren<Animator>(true);
             if (s_VcamAnimator != null)
             {
@@ -462,7 +573,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
             Vector3 dir = flat.normalized;
             Vector3 s = sPos;
             Vector3 v = vPos;
-            if (!recordedLocal)
+            if (!recordedLocal && !atLight)
             {
                 float gap = Mathf.Clamp(flat.magnitude, MinGap, MaxGap);
                 v = s + dir * gap;
@@ -475,26 +586,38 @@ namespace LetsPiu.UI.ScoreCardRuntime
             Quaternion shooterRot = Quaternion.LookRotation(dir, Vector3.up);
             Quaternion victimRot = Quaternion.LookRotation(-dir, Vector3.up);
 
-            int shooterTeam = UwbLastKillRecorder.TeamOfView(shooterId);
-            VenuePlayerView shooter = SpawnActor(sync, parent, -1, s);
-            VenuePlayerView victim = SpawnActor(sync, parent, -2, v);
-            s_Shooter = shooter.gameObject;
-            s_Victim = victim.gameObject;
-            Transform fxShooter = shooter.transform;
-            Transform fxVictim = victim.transform;
+            int shooterTeam = fromLight ? 1 : UwbLastKillRecorder.TeamOfView(shooterId);
+            VenuePlayerView shooter = fromLight ? null : SpawnActor(sync, parent, -1, s);
+            VenuePlayerView victim = atLight ? null : SpawnActor(sync, parent, -2, v);
+            s_Shooter = shooter != null ? shooter.gameObject : null;
+            s_Victim = victim != null ? victim.gameObject : null;
+            Transform fxShooter = shooter != null ? shooter.transform : null;
+            Transform fxVictim = victim != null ? victim.transform : null;
             VenueCombatFxPlayer fx = VenueCombatFxPlayer.Current;
 
             cam.fieldOfView = ReplayFov;
             Vector3 chestOffset = Vector3.up * EyeHeight;
-            // 优先用演员身上的 Point003 枪口；没有再估胸口前一点
-            Vector3 muzzle = shooter != null ? shooter.MuzzleWorldPosition : (s + dir * 0.6f + chestOffset);
-            Vector3 victimChest = v + chestOffset;
+            // 优先用演员身上的 Point003 枪口；没有再估胸口前一点；靶灯开枪从灯头出
+            Vector3 muzzle = fromLight ? s : (shooter != null ? shooter.MuzzleWorldPosition : (s + dir * 0.6f + chestOffset));
+            Vector3 victimChest = atLight ? v : v + chestOffset;
+            // 相机最低高度跟地面走：靶灯一方的位置是灯头，不能拿来当地面
+            float groundY = fromLight ? v.y : s.y;
             Color tracerColor = shooterTeam == 1 ? new Color(1f, 0.35f, 0.3f) : new Color(0.25f, 0.55f, 1f);
 
             float total = ShotSeconds * 2f + LastShotSeconds;
             Pose prevEnd = default;
             int lastShot = -1;
             bool fired1 = false, fired2 = false, killed = false;
+            float lightBreakAt = 0f;
+            // 靶灯在比赛里已经熄灭：回顾开头先按熄灭前的颜色点亮，结束时再击中、破散、熄灭
+            s_LightNo = 0;
+            if ((atLight || fromLight) && VenueTargetLights.Current != null)
+            {
+                s_LightNo = VenueTargetLights.Current.NoOfShortCode(lightCode);
+                s_LightWasLit = VenueTargetLights.Current.IsLit(s_LightNo);
+                VenueTargetLights.Current.SetLit(s_LightNo, true);
+            }
+
             for (float t = 0f; t < total; t += Time.deltaTime)
             {
                 int shot = t < ShotSeconds ? 0 : (t < ShotSeconds * 2f ? 1 : 2);
@@ -509,16 +632,30 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 if (shot == 0 && !fired1 && local >= 0.6f)
                 {
                     fired1 = true;
-                    shooter.FireToward(victimChest);
-                    fx?.PlayReplayMuzzle(fxShooter, shooterTeam, shooterRot);
+                    if (shooter != null)
+                    {
+                        shooter.FireToward(victimChest);
+                        fx?.PlayReplayMuzzle(fxShooter, shooterTeam, shooterRot);
+                    }
+                    else
+                    {
+                        VenueTargetLights.Current?.Flash(s_LightNo);
+                    }
                     UwbSfxPlayer.Play(UwbSfxPlayer.Id.Au03Shoot);
                 }
 
                 if (shot == 1 && !fired2)
                 {
                     fired2 = true;
-                    shooter.FireToward(victimChest);
-                    fx?.PlayReplayMuzzle(fxShooter, shooterTeam, shooterRot);
+                    if (shooter != null)
+                    {
+                        shooter.FireToward(victimChest);
+                        fx?.PlayReplayMuzzle(fxShooter, shooterTeam, shooterRot);
+                    }
+                    else
+                    {
+                        VenueTargetLights.Current?.Flash(s_LightNo);
+                    }
                     s_Tracer = CreateTracer(tracerColor);
                     UwbSfxPlayer.Play(UwbSfxPlayer.Id.Au03Shoot);
                 }
@@ -527,12 +664,27 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 {
                     killed = true;
                     DestroyTracer();
-                    fx?.PlayReplayKilled(fxVictim);
+                    if (fxVictim != null)
+                        fx?.PlayReplayKilled(fxVictim);
+                    else
+                    {
+                        // 靶灯先被击中闪一下，稍后破散熄灭
+                        VenueTargetLights.Current?.Flash(s_LightNo);
+                        lightBreakAt = t + LightBreakDelay;
+                    }
                     UwbSfxPlayer.Play(UwbSfxPlayer.Id.Au04Hit);
                 }
 
-                shooter.Show(s, shooterRot, 100, 100);
-                victim.Show(v, victimRot, killed ? 0 : 100, 100);
+                if (lightBreakAt > 0f && t >= lightBreakAt)
+                {
+                    lightBreakAt = 0f;
+                    VenueTargetLights.Current?.Break(s_LightNo);
+                }
+
+                if (shooter != null)
+                    shooter.Show(s, shooterRot, 100, 100);
+                if (victim != null)
+                    victim.Show(v, victimRot, killed ? 0 : 100, 100);
                 if (shot == 1)
                     UpdateTracer(local, muzzle, victimChest, dir);
 
@@ -544,11 +696,9 @@ namespace LetsPiu.UI.ScoreCardRuntime
                     pose.look = Vector3.Lerp(prevEnd.look, pose.look, k);
                 }
 
-                ApplyPose(vcam, pose, s.y);
+                ApplyPose(vcam, pose, groundY);
                 yield return null;
             }
-
-            UwbSfxPlayer.PlayReplayEnd();
         }
 
         static Pose EvalShot(int shot, float local, Vector3 s, Vector3 v, Vector3 dir, Vector3 right, Vector3 muzzle, Vector3 victimChest)
@@ -724,6 +874,12 @@ namespace LetsPiu.UI.ScoreCardRuntime
             if (s_Victim != null)
                 Object.Destroy(s_Victim);
             s_Shooter = s_Victim = null;
+
+            if (s_LightNo > 0)
+            {
+                VenueTargetLights.Current?.SetLit(s_LightNo, s_LightWasLit);
+                s_LightNo = 0;
+            }
 
             for (int i = 0; i < s_HiddenRenderers.Count; i++)
             {

@@ -348,6 +348,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 if (!isRefresh)
                 {
                     m_MultiKillVictims.Clear();
+                    StopTurnReplay();
                     VenueCombatFxPlayer.Current?.ClearAllBuffs();
                     UwbLastKillRecorder.Clear();
                     if (VenueTargetLights.Current != null)
@@ -364,12 +365,20 @@ namespace LetsPiu.UI.ScoreCardRuntime
             if (string.Equals(sub, ScoreCardSubCode.RangeUpdate, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(sub, ScoreCardSubCode.TurnEnd, StringComparison.OrdinalIgnoreCase))
             {
+                bool turnEnd = string.Equals(sub, ScoreCardSubCode.TurnEnd, StringComparison.OrdinalIgnoreCase);
+                // TURN_END 不带 currentPlayerId，合并后会清零，所以先取出刚结束的是谁
+                int endedId = turnEnd ? ScoreCardMatchDataHub.Current?.rangeCurrentPlayerId ?? 0 : 0;
                 MergeRangeData(cmd);
+                if (turnEnd && IsSpeedShooting)
+                    StartTurnReplay(endedId);
                 return;
             }
 
             if (string.Equals(sub, ScoreCardSubCode.TurnBegin, StringComparison.OrdinalIgnoreCase))
             {
+                // 每位玩家上场时清掉上一位的回顾记录，上一位的回顾若还没播完直接结束
+                StopTurnReplay();
+                UwbLastKillRecorder.ClearRange();
                 MergeRangeData(cmd);
                 if (IsSpeedShooting)
                     UwbHighlightHost.EnsureOnHud()?.ShowMatchStart();
@@ -382,7 +391,9 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 || string.Equals(sub, ScoreCardSubCode.S5_1, StringComparison.OrdinalIgnoreCase)
                 || (isLateStage && m_ReturnRoutine == null && !UwbHudData.IsPreMatchWait))
             {
-                UwbHighlightHost.EnsureOnHud()?.ShowMatchEnd();
+                // 竞速靶场最后一位玩家的回顾还在播时，比赛结束横幅等它播完再出
+                if (m_TurnReplay == null)
+                    UwbHighlightHost.EnsureOnHud()?.ShowMatchEnd();
                 // 比赛不一定打满时间：玩家全灭等提前结束时，各模式顶栏倒计时也要停下
                 UwbModeTopBarHost.Current?.NotifyMatchEnded();
                 if (VenueTargetLights.Current != null)
@@ -448,7 +459,13 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 float flight = -1f;
                 if (lights != null && lightState != null && lightState.type == ScoreCardTargetLightType.RangeTarget
                     && lightState.lightState == 0 && lights.TryGetLightPosition(lightState.shortCode, out Vector3 lightPos))
-                    flight = VenueCombatFxPlayer.Current?.ResolveRangeShot(lightPos) ?? -1f;
+                {
+                    var rangeFx = VenueCombatFxPlayer.Current;
+                    // 记下最后一次打灭的靶灯，比赛结束回顾用；打灭靶灯时的射击者就是待定的开枪者
+                    if (rangeFx != null)
+                        UwbLastKillRecorder.RecordRangeShot(rangeFx.PendingRangeShooter, lightState.shortCode, lightPos);
+                    flight = rangeFx != null ? rangeFx.ResolveRangeShot(lightPos) : -1f;
+                }
                 if (flight > 0f)
                     StartCoroutine(ApplyLightStateLater(lightState, flight));
                 else
@@ -475,14 +492,62 @@ namespace LetsPiu.UI.ScoreCardRuntime
             VenueTargetLights.Current?.ApplyServerState(d);
         }
 
+        // 竞速靶场每位玩家结束后的回顾：打灭最后一盏靶灯，或被靶灯击杀
+        const float TurnReplayDelaySeconds = 1f;
+        Coroutine m_TurnReplay;
+
+        void StartTurnReplay(int endedId)
+        {
+            var match = ScoreCardMatchDataHub.Current;
+            var player = endedId > 0 ? ScoreCardPlayerMergeUtil.FindPlayer(match, endedId) : null;
+            if (player == null)
+                return;
+            // 结束原因：1 清场成功 2 超时 3 阵亡 4 弹尽 5 主动退出 6 弃权
+            int reason = player.endReason ?? 0;
+            int kind = reason == 3 ? 2 : (reason == 1 || reason == 2 || reason == 4 ? 1 : 0);
+            if (kind == 0)
+                return;
+            StopTurnReplay();
+            m_TurnReplay = StartCoroutine(TurnReplayRoutine(kind));
+        }
+
+        System.Collections.IEnumerator TurnReplayRoutine(int kind)
+        {
+            // 让最后一次命中或倒地的演出先播完，再切运镜
+            yield return new WaitForSecondsRealtime(TurnReplayDelaySeconds);
+            yield return kind == 2 ? UwbLastKillReplay.PlayLightKill() : UwbLastKillReplay.PlayRangeHit();
+            UwbLastKillReplay.Cleanup();
+            m_TurnReplay = null;
+        }
+
+        void StopTurnReplay()
+        {
+            if (m_TurnReplay == null)
+                return;
+            StopCoroutine(m_TurnReplay);
+            m_TurnReplay = null;
+            UwbLastKillReplay.Cleanup();
+        }
+
         const float ReturnToPreMatchDelaySeconds = 3.5f;
         Coroutine m_ReturnRoutine;
 
         // 当前版本不做双榜和离场引导页：比赛结束横幅播完后黑场淡出，直接回待开始页
         System.Collections.IEnumerator ReturnToPreMatchRoutine()
         {
+            if (m_TurnReplay != null)
+            {
+                while (m_TurnReplay != null)
+                    yield return null;
+                UwbHighlightHost.EnsureOnHud()?.ShowMatchEnd();
+            }
+
             yield return new WaitForSecondsRealtime(ReturnToPreMatchDelaySeconds);
-            yield return UwbLastKillReplay.Play();
+            // 竞速靶场每位玩家结束时都已播过自己的回顾，场次结束不再播
+            if (!IsSpeedShooting)
+                yield return UwbLastKillReplay.Play();
+            // 有最后击杀时这段声音原来在回顾结尾；竞速靶场没有玩家互击，回顾不会播，切回等待页仍要有声音
+            UwbSfxPlayer.PlayReplayEnd();
             var host = UwbHighlightHost.EnsureOnHud();
             if (host != null)
                 yield return host.FadeToBlack();
@@ -561,6 +626,10 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 }
                 else if (shoot.light?.type == ScoreCardTargetLightType.RangeTarget && victimId > 0)
                 {
+                    // 被靶灯击杀：记下这盏灯和玩家倒下的位置，这位玩家结束时回顾用
+                    if (kill && VenueTargetLights.Current != null
+                        && VenueTargetLights.Current.TryGetLightPosition(shoot.light.shortCode, out Vector3 killerLightPos))
+                        UwbLastKillRecorder.RecordLightKill(shoot.light.shortCode, killerLightPos, victimId);
                     // 倒地、变灰跟血量走，SyncCombatFromMatch 已同步；这里补受击与死亡特效
                     Emit(kill ? ScoreCardCombatCueType.RangeLightKill : ScoreCardCombatCueType.RangeLightHit,
                         shoot.light.shortCode, victimId, TeamOf(match, victimId));

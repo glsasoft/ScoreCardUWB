@@ -111,6 +111,11 @@ namespace LetsPiu.Character
                 light.Lit = lit;
         }
 
+        public bool IsLit(int no)
+        {
+            return m_Lights.TryGetValue(no, out VenueTargetLight light) && light.Lit;
+        }
+
         public void Flash(int no)
         {
             if (m_Lights.TryGetValue(no, out VenueTargetLight light))
@@ -139,12 +144,16 @@ namespace LetsPiu.Character
             return 0;
         }
 
+        /// <summary>靶灯灯头的世界位置（子弹和结束运镜的目标）：脚下是灯杆根部，灯在上端，取包围盒顶往下一点。</summary>
         public bool TryGetLightPosition(int shortCode, out Vector3 pos)
         {
             pos = Vector3.zero;
             if (!m_Lights.TryGetValue(NoOfShortCode(shortCode), out VenueTargetLight light))
                 return false;
-            pos = light.transform.position;
+            Vector3 root = light.transform.position;
+            Renderer r = light.GetComponentInChildren<Renderer>();
+            float top = r != null ? r.bounds.max.y : root.y + 2.5f;
+            pos = new Vector3(root.x, Mathf.Max(root.y + 0.8f, top - 0.4f), root.z);
             return true;
         }
 

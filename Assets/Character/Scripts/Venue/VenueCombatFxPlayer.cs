@@ -338,7 +338,7 @@ namespace LetsPiu.Character
                 || victimId <= 0 || !TryFindView(victimId, out VenuePlayerView victim))
                 return 0f;
             return VenueBulletTracer.Instance.Fire(
-                lightPos + Vector3.up * 0.8f, victim.transform.position + Vector3.up * 1.2f, true);
+                lightPos, victim.transform.position + Vector3.up * 1.2f, true);
         }
 
         // 竞速靶场：RANGE_SHOOT 不带打中哪盏灯，紧跟着的竞速靶熄灭才说明打中了哪盏
@@ -357,12 +357,14 @@ namespace LetsPiu.Character
             _rangeShotAt = Time.time;
         }
 
+        public int PendingRangeShooter => _rangeShooter;
+
         /// <summary>竞速靶熄灭：有待定的开枪就打向这盏灯，返回弹道飞行时长；没有待定开枪返回 -1。</summary>
         public float ResolveRangeShot(Vector3 lightWorldPos)
         {
             if (_rangeShooter <= 0)
                 return -1f;
-            return FirePendingRangeShot(lightWorldPos + Vector3.up * 0.8f);
+            return FirePendingRangeShot(lightWorldPos);
         }
 
         float FirePendingRangeShot(Vector3? target)
