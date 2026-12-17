@@ -5,13 +5,14 @@ namespace LetsPiu.UI
 {
     /// <summary>
     /// 开场倒计时：美术特效 VFX_UWB_2.5DView_Countdown + 音效 AU01（Radio.mp3）。
-    /// 时机沿用 ScoreCardUnity：电台音与倒计时同时开始，开赛时刻落在电台音约 7.7 秒处；
-    /// UWB 开场运镜更长，所以只取运镜最后一段做倒计时，运镜结束即开赛。
+    /// 时机沿用 ScoreCardUnity：收到开赛消息立刻开始，电台音与倒计时同时开始，开赛时刻落在电台音约 7.7 秒处；
+    /// UWB 开场运镜整体加速到同样的 7.7 秒，运镜结束即开赛。
     /// AU01 里 5 声短促节拍在 2.93 / 3.88 / 4.84 / 5.87 / 6.73 秒，开赛长音从 6.73 秒起。
     /// </summary>
     public static class UwbOpeningCountdown
     {
-        const float AudioToMatchStart = 7.7f;
+        /// <summary>电台音开始到开赛的时长（秒）；开赛运镜按这个时长整体加速，和倒计时同时开始同时结束。</summary>
+        internal const float AudioToMatchStart = 7.7f;
         const float FirstBeat = 2.93f;
 
         // 数字 5、4、3、2、1、开始 相对「5」出现时刻的延迟，对齐 AU01 节拍

@@ -12,6 +12,9 @@ namespace LetsPiu.Common.Network.Model.ScoreCard
         /// <summary>歼灭模式。</summary>
         public const string Annihilation = "1";
 
+        /// <summary>经典大逃杀模式（全员混战，顶栏用 S4 大逃杀顶栏）。</summary>
+        public const string BattleRoyale = "4";
+
         /// <summary>超级队长模式。</summary>
         public const string SuperCaptain = "7";
 

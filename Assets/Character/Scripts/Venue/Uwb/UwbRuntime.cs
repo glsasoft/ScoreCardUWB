@@ -793,7 +793,7 @@ namespace LetsPiu.Character.Uwb
                     UwbTagRegistry.Binding b = tagRegistry.bindings[i];
                     if (b == null || b.playerId <= 0)
                         continue;
-                    b.team = b.playerId % 2;
+                    b.team = UwbTagRegistry.TeamOfId(b.playerId);
                 }
             }
 
@@ -806,7 +806,7 @@ namespace LetsPiu.Character.Uwb
                 VenuePlayerView v = views[i];
                 if (v == null)
                     continue;
-                v.SetIdentity(v.DisplayName, v.Id % 2);
+                v.SetIdentity(v.DisplayName, UwbTagRegistry.TeamOfId(v.Id));
             }
         }
 

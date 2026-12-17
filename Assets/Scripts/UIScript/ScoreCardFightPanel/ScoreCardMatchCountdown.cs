@@ -89,6 +89,28 @@ namespace LetsPiu.UI
             countdown.Configure(timeText, begin, md.beginTime, durationMin, separator, mirrorTexts);
         }
 
+        /// <summary>比赛结束（含玩家全灭等提前结束）：停止走时，时间显示保持在结束那一刻。</summary>
+        public static void Freeze(GameObject host)
+        {
+            if (host == null) return;
+            var countdown = host.GetComponent<ScoreCardMatchCountdown>();
+            if (countdown != null) countdown.StopRunning();
+        }
+
+        /// <summary>回到赛前等待：停止走时、移除组件，时间恢复显示本场总时长（赛前默认状态）。</summary>
+        public static void ResetToDefault(GameObject host)
+        {
+            if (host == null) return;
+            var countdown = host.GetComponent<ScoreCardMatchCountdown>();
+            if (countdown == null) return;
+
+            countdown.StopRunning();
+            if (s_DurationSec > 0)
+                countdown.Render(s_DurationSec);
+            s_HasSession = false;
+            Destroy(countdown);
+        }
+
         /// <summary>停止并移除倒计时组件，避免 S6 回放结束后 Update 再次覆盖 TimeText。</summary>
         public static void Detach(GameObject host)
         {

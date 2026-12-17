@@ -46,6 +46,22 @@ namespace LetsPiu.UI.ScoreCardCommon
             return 0;
         }
 
+        /// <summary>实战起点 = beginTime + S3 倒计时偏移；无法解析时返回 0。</summary>
+        public static long ResolveCombatStartTimeMs(ScoreCardMatchData match)
+        {
+            long beginMs = ResolveMatchStartTimeMs(match);
+            return beginMs > 0 ? beginMs + ScoreCardMatchCountdown.BeginTimeOffsetSec * 1000L : 0;
+        }
+
+        /// <summary>预设对战时长（秒）：matchDuration 优先，其次 time，单位为分钟。</summary>
+        public static int ResolveMatchDurationSec(ScoreCardMatchData match)
+        {
+            if (match == null)
+                return 0;
+            int min = match.matchDuration > 0 ? match.matchDuration : match.time;
+            return min > 0 ? min * 60 : 0;
+        }
+
         public static bool IsDeadAtRelativeSecond(ScoreCardPlayer player, int relativeSecond, long startTimeMs)
         {
             if (player == null || !player.finishDeathsTime.HasValue || startTimeMs <= 0)

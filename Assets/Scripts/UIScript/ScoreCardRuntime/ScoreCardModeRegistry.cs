@@ -68,6 +68,10 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 ScoreCardGameMode.Zombie, "生化模式", ScoreCardTopMetric.Survive,
                 "任务说明", "人类坚守至终局，或感染体完成转化",
                 "人类胜利条件——存活到时间结束，或消灭全部丧尸。最后两名人类将成为救世者。\n丧尸胜利条件——歼灭全部人类，使其感染为丧尸。");
+            s_Map[ScoreCardGameMode.BattleRoyale] = new ScoreCardModeProfile(
+                ScoreCardGameMode.BattleRoyale, "大逃杀", ScoreCardTopMetric.Score,
+                "任务说明", "淘汰其他玩家，坚持到最后一人。",
+                "只剩一人立即获胜；8分钟到时多人存活，先比击杀数，再比有效伤害。");
             s_Map[ScoreCardGameMode.Fire] = new ScoreCardModeProfile(
                 ScoreCardGameMode.Fire, "火力积分", ScoreCardTopMetric.Score,
                 "任务说明", "火力输出得分，为团队扩大积分优势",
@@ -92,8 +96,16 @@ namespace LetsPiu.UI.ScoreCardRuntime
 
         public static void SetCurrentMode(string modeType)
         {
+            bool wasBattleRoyale = s_Current != null && s_Current.modeType == ScoreCardGameMode.BattleRoyale;
             s_Current = Get(modeType);
             LetsPiu.Character.VenueTargetLights.CurrentModeType = s_Current.modeType;
+
+            // 大逃杀全员混战都在红队；进出该模式时把标签和场上小人的队别一起切换
+            bool battleRoyale = s_Current.modeType == ScoreCardGameMode.BattleRoyale;
+            if (battleRoyale == wasBattleRoyale)
+                return;
+            LetsPiu.Character.Uwb.UwbTagRegistry.ForcedTeam = battleRoyale ? 1 : (int?)null;
+            LetsPiu.Character.Uwb.UwbRuntime.Current?.NormalizeMockTagTeamsEven();
         }
 
         /// <summary>火力/攻防暂无专属顶栏时回退到积分顶栏，只换模式名。</summary>
@@ -118,6 +130,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 (ScoreCardGameMode.SuperCaptain, s_Map[ScoreCardGameMode.SuperCaptain].modeDisplayName),
                 (ScoreCardGameMode.Alliance, s_Map[ScoreCardGameMode.Alliance].modeDisplayName),
                 (ScoreCardGameMode.Zombie, s_Map[ScoreCardGameMode.Zombie].modeDisplayName),
+                (ScoreCardGameMode.BattleRoyale, s_Map[ScoreCardGameMode.BattleRoyale].modeDisplayName),
                 (ScoreCardGameMode.Fire, s_Map[ScoreCardGameMode.Fire].modeDisplayName),
                 (ScoreCardGameMode.Defense, s_Map[ScoreCardGameMode.Defense].modeDisplayName),
                 (ScoreCardGameMode.SpeedShooting, s_Map[ScoreCardGameMode.SpeedShooting].modeDisplayName),

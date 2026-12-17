@@ -485,10 +485,13 @@ namespace LetsPiu.UI
 
             bool soloMode = ScoreCardModeRegistry.Current.modeType
                 == LetsPiu.Common.Network.Model.ScoreCard.ScoreCardGameMode.SpeedShooting;
-            bool showSides = !alliance && !soloMode;
+            // 大逃杀全员混战（都在红队）：没有红蓝双方，基地、BUFF、出发点、复活点一律不显示
+            bool battleRoyale = ScoreCardModeRegistry.Current.modeType
+                == LetsPiu.Common.Network.Model.ScoreCard.ScoreCardGameMode.BattleRoyale;
+            bool showSides = !alliance && !soloMode && !battleRoyale;
             // 与 ScoreCardUnity 一致：生化、竞速靶场不显示复活点（文字框、指示线、地图上的红蓝半透明区）
             string modeType = ScoreCardModeRegistry.Current.modeType;
-            bool showRespawn = !alliance
+            bool showRespawn = !alliance && !battleRoyale
                 && modeType != LetsPiu.Common.Network.Model.ScoreCard.ScoreCardGameMode.Zombie
                 && modeType != LetsPiu.Common.Network.Model.ScoreCard.ScoreCardGameMode.SpeedShooting;
 

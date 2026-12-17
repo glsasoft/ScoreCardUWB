@@ -58,6 +58,18 @@ namespace LetsPiu.UI.ScoreCardCommon
 
         public virtual void ApplyReviewTimelineTime(int displaySeconds) { }
 
+        /// <summary>比赛结束（含提前结束）：停掉本顶栏的倒计时，时间保持不动。</summary>
+        public virtual void OnMatchEnded()
+        {
+            ScoreCardMatchCountdown.Freeze(gameObject);
+        }
+
+        /// <summary>回到赛前等待：倒计时恢复默认，显示本场总时长。</summary>
+        public virtual void OnReturnToPreMatch()
+        {
+            ScoreCardMatchCountdown.ResetToDefault(gameObject);
+        }
+
         /// <summary>
         /// 积分条会把 UwbHudTopBarRoot 抬到面板之上。模式顶栏里没单独画布的背景图跟这层走，
         /// 文字和特效必须从这一层再往上排，否则只剩背景框。

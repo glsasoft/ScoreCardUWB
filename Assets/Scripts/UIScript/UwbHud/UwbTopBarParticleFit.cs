@@ -4,6 +4,12 @@ using UnityEngine;
 
 namespace LetsPiu.UI
 {
+    /// <summary>顶栏自己用脚本按局部坐标摆放、改缩放的粒子（如大逃杀时间条流光），不能再被整体缩放，实现它即可排除。</summary>
+    public interface IUwbParticleFitExempt
+    {
+        bool IsExempt(ParticleSystem system);
+    }
+
     /// <summary>
     /// 模式顶栏里的普通 ParticleSystem（Scaling Mode = Local）尺寸不跟父节点缩放，
     /// 是按 ScoreCardUnity 根画布缩放 OriginalCanvasScale 做的绝对大小；UWB 把顶栏整体缩小后 UI 变小、粒子没变，
@@ -57,7 +63,7 @@ namespace LetsPiu.UI
             m_Collected = true;
 
             var all = GetComponentsInChildren<ParticleSystem>(true);
-            var systemTransforms = new HashSet<Transform>();
+            var exempt = GetComponentInChildren<IUwbParticleFitExempt>(true);
             for (int i = 0; i < all.Length; i++)
             {
                 ParticleSystem ps = all[i];
@@ -65,8 +71,9 @@ namespace LetsPiu.UI
                     continue;
                 if (ps.GetComponentInParent<UIParticle>(true) != null)
                     continue;
+                if (exempt != null && exempt.IsExempt(ps))
+                    continue;
                 m_Systems.Add(ps);
-                systemTransforms.Add(ps.transform);
             }
 
             // 只有粒子节点下面的子节点会被带着缩放，其余节点不受影响。

@@ -20,6 +20,11 @@ namespace LetsPiu.Character.Uwb
             public bool fromServer;
         }
 
+        /// <summary>非空时所有标签都归这一队（场馆队别 1=红）。大逃杀全员混战都在红队，其余模式为 null 按编号奇偶均分。</summary>
+        public static int? ForcedTeam;
+
+        public static int TeamOfId(int playerId) => ForcedTeam ?? playerId % 2;
+
         public List<Binding> bindings = new List<Binding>();
         public int defaultMaxHp = 100;
 
@@ -69,7 +74,7 @@ namespace LetsPiu.Character.Uwb
             }
 
             b.playerId = playerId;
-            b.team = team;
+            b.team = ForcedTeam ?? team;
             b.displayName = string.IsNullOrEmpty(displayName) ? uid : displayName;
             b.fromServer = true;
             if (playerId >= _nextAutoId)
@@ -106,7 +111,7 @@ namespace LetsPiu.Character.Uwb
             {
                 uid = uid,
                 playerId = id,
-                team = id % 2,
+                team = TeamOfId(id),
                 displayName = string.IsNullOrEmpty(deviceName) ? uid : deviceName
             };
             bindings.Add(created);

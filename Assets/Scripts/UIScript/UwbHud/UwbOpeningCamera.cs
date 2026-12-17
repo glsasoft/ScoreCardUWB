@@ -5,15 +5,14 @@ using UnityEngine.Playables;
 namespace LetsPiu.UI
 {
     /// <summary>
-    /// 开赛运镜：赛前俯视 → Cam_red → Cam_blue → Cam_mid → 比赛斜视。
-    /// 段与段之间用约 0.5 秒位姿插值，避免硬切跳帧。
+    /// 开赛运镜：赛前俯视 → Cam_red → Cam_blue → Cam_mid（三段之间硬切）→ 比赛斜视。
+    /// 整段运镜按倒计时电台音的长度整体加速，收到开赛消息立刻和倒计时一起开始，运镜结束正好是「开始」。
     /// 采样用 PlayableGraph：AnimationClip.SampleAnimation 在打包后对非 Legacy 片段不生效。
     /// </summary>
     public static class UwbOpeningCamera
     {
         const string ConfigResourcePath = "UwbOpeningCameraConfig";
         const string VirtualCameraPath = "/SceneBase/Virtual Camera";
-        const float CutBlendDuration = 0.5f;
         const float EnterBlendDuration = 0.5f;
         const float ExitBlendDuration = 0.5f;
 
@@ -26,7 +25,6 @@ namespace LetsPiu.UI
             Idle,
             EnterBlend,
             PlayClip,
-            CutBlend,
             ExitBlend,
         }
 
@@ -42,6 +40,7 @@ namespace LetsPiu.UI
         static AnimationClip[] s_Clips;
         static GameObject s_CountdownPrefab;
         static bool s_Playing;
+        static float s_TimeScale = 1f;
 
         static Transform s_Vcam;
         static Camera s_Cam;
@@ -77,7 +76,8 @@ namespace LetsPiu.UI
             EnsureKeeper();
             s_Playing = true;
             s_ClipIndex = 0;
-            UwbOpeningCountdown.Begin(TotalDuration(), s_CountdownPrefab);
+            s_TimeScale = Mathf.Max(1f, NaturalDuration() / UwbOpeningCountdown.AudioToMatchStart);
+            UwbOpeningCountdown.Begin(UwbOpeningCountdown.AudioToMatchStart, s_CountdownPrefab);
             BeginBlend(
                 s_Vcam.localPosition,
                 s_Vcam.localRotation,
@@ -140,15 +140,16 @@ namespace LetsPiu.UI
 
             float dt = Time.deltaTime;
             UwbOpeningCountdown.Tick(dt);
+            // 运镜按倒计时时长整体加速：倒计时走真实时间，运镜走加速时间，两者同时结束
+            float camDt = dt * s_TimeScale;
             switch (s_Phase)
             {
                 case Phase.EnterBlend:
-                case Phase.CutBlend:
                 case Phase.ExitBlend:
-                    TickBlend(dt);
+                    TickBlend(camDt);
                     break;
                 case Phase.PlayClip:
-                    TickPlay(dt);
+                    TickPlay(camDt);
                     break;
                 default:
                     Finish(true);
@@ -173,7 +174,7 @@ namespace LetsPiu.UI
                 return;
             }
 
-            if (s_Phase == Phase.EnterBlend || s_Phase == Phase.CutBlend)
+            if (s_Phase == Phase.EnterBlend)
             {
                 s_ClipTime = 0f;
                 s_Phase = Phase.PlayClip;
@@ -196,9 +197,9 @@ namespace LetsPiu.UI
             s_ClipIndex++;
             if (s_ClipIndex < s_Clips.Length)
             {
-                Pose end = CapturePose();
-                Pose next = PoseAt(s_Clips[s_ClipIndex], 0f);
-                BeginBlend(end.pos, end.rot, next, CutBlendDuration, Phase.CutBlend);
+                // 三段运镜之间直接硬切
+                s_ClipTime = 0f;
+                SampleClip(s_Clips[s_ClipIndex], 0f);
                 return;
             }
 
@@ -396,9 +397,10 @@ namespace LetsPiu.UI
             return true;
         }
 
-        static float TotalDuration()
+        // 运镜自然时长（未加速）：进入过渡 + 三段动画 + 落到比赛机位的过渡
+        static float NaturalDuration()
         {
-            float total = EnterBlendDuration + ExitBlendDuration + CutBlendDuration * (s_Clips.Length - 1);
+            float total = EnterBlendDuration + ExitBlendDuration;
             for (int i = 0; i < s_Clips.Length; i++)
                 total += s_Clips[i].length;
             return total;

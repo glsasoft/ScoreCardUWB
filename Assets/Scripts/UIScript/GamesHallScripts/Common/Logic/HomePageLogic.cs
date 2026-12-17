@@ -54,6 +54,8 @@ namespace LetsPiu.UI.UIScript.GamesHallScripts.Common.Logic
                     ScoreCardMatchDataHub.Publish(match);
                 // S1/S2 若已带玩家列表，立刻按名册清掉未绑定标签；否则放开显示全部标签
                 ScoreCardMatchRuntime.SyncVenueRosterFromHub();
+                // 赛前消息到达：上一场没走完的顶栏倒计时一律恢复默认
+                UwbModeTopBarHost.Current?.NotifyReturnToPreMatch();
                 UwbPreMatchWaitPanel.OpenIfNeeded();
                 return;
             }

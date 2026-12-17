@@ -369,6 +369,8 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 || (isLateStage && m_ReturnRoutine == null && !UwbHudData.IsPreMatchWait))
             {
                 UwbHighlightHost.EnsureOnHud()?.ShowMatchEnd();
+                // 比赛不一定打满时间：玩家全灭等提前结束时，各模式顶栏倒计时也要停下
+                UwbModeTopBarHost.Current?.NotifyMatchEnded();
                 if (VenueTargetLights.Current != null)
                     VenueTargetLights.Current.MatchEnding = true;
                 if (m_ReturnRoutine != null)
@@ -458,6 +460,8 @@ namespace LetsPiu.UI.ScoreCardRuntime
             VenueCombatFxPlayer.Current?.ClearAllBuffs();
             // 回等待页后允许再次显示全部 UWB 标签，直到下一次收到玩家列表
             VenuePlayerSync.Current?.ClearMatchRoster();
+            // 回到赛前等待：顶栏倒计时恢复默认（显示本场总时长）
+            UwbModeTopBarHost.Current?.NotifyReturnToPreMatch();
             UwbPreMatchWaitPanel.OpenIfNeeded();
             if (host != null)
                 yield return host.FadeFromBlack();
@@ -747,6 +751,45 @@ namespace LetsPiu.UI.ScoreCardRuntime
             }
         }
 
+        static float s_NextCombatSampleLog;
+
+        // 排查血条不跟着变：每 2 秒打一次前 3 个玩家的血量、初始血量，以及场上小人实际显示的血量
+        static void LogCombatSyncSample(ScoreCardMatchData match)
+        {
+            if (Time.unscaledTime < s_NextCombatSampleLog)
+                return;
+            s_NextCombatSampleLog = Time.unscaledTime + 2f;
+
+            var sb = new System.Text.StringBuilder("[CombatSync] mode=").Append(ScoreCardModeRegistry.Current.modeType);
+            int shown = 0;
+            for (int i = 0; i < match.playerList.Count && shown < 3; i++)
+            {
+                var p = match.playerList[i];
+                if (p == null || p.id <= 0)
+                    continue;
+                shown++;
+                sb.Append($" | id={p.id} blood={p.blood} initBlood={p.initBlood}");
+                bool has = ScoreCardCombatState.TryGet(p.id, out var prev);
+                sb.Append($" state={(has ? prev.hp + "/" + prev.maxHp : "none")}");
+                var sync = VenuePlayerSync.Current;
+                if (sync != null)
+                {
+                    var views = new List<VenuePlayerView>(4);
+                    sync.CollectViews(views);
+                    for (int v = 0; v < views.Count; v++)
+                    {
+                        if (views[v] != null && views[v].Id == p.id)
+                        {
+                            sb.Append($" view={views[v].Hp}/{views[v].MaxHp}");
+                            break;
+                        }
+                    }
+                }
+            }
+
+            Debug.Log(sb.ToString());
+        }
+
         static void SyncCombatFromMatch(
             ScoreCardMatchData match,
             bool playHpFx = false,
@@ -757,6 +800,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
 
             int reviveCdSec = match.reviveCd > 0 ? match.reviveCd : DefaultReviveCdSec;
             long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            LogCombatSyncSample(match);
             var fx = VenueCombatFxPlayer.Current;
             for (int i = 0; i < match.playerList.Count; i++)
             {
@@ -959,6 +1003,9 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 int venueTeam = alliance
                     ? (p.id % 2)
                     : (string.Equals(p.teamType, "0", StringComparison.Ordinal) ? 1 : 0);
+                // 大逃杀全员混战都算红队，不管服务端 teamType 给的是几
+                if (ScoreCardModeRegistry.Current.modeType == ScoreCardGameMode.BattleRoyale)
+                    venueTeam = 1;
                 if (!string.IsNullOrWhiteSpace(p.uwbCode))
                     LetsPiu.Character.Uwb.UwbRuntime.Current?.TagRegistry.Bind(p.uwbCode, p.id, venueTeam, p.customerName);
                 dst.Add(new VenueRosterEntry
@@ -1048,6 +1095,8 @@ namespace LetsPiu.UI.ScoreCardRuntime
         /// <summary>返回场馆队色：0=蓝，1=红（ScoreCard teamType 0=红 1=蓝，需反转）。</summary>
         static int TeamOf(ScoreCardMatchData match, int playerId)
         {
+            if (ScoreCardModeRegistry.Current.modeType == ScoreCardGameMode.BattleRoyale)
+                return 1;
             var p = ScoreCardPlayerMergeUtil.FindPlayer(match, playerId);
             if (p == null)
                 return 0;

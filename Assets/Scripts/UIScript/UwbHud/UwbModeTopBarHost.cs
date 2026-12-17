@@ -21,14 +21,44 @@ namespace LetsPiu.UI
             (ScoreCardGameMode.SuperCaptain, "UwbModeTopBars/SuperCaptainModeNvNFightTopbar"),
             (ScoreCardGameMode.Alliance, "UwbModeTopBars/AllianceModeFightTopbar"),
             (ScoreCardGameMode.Zombie, "UwbModeTopBars/ZombieModeFightTopbar"),
+            (ScoreCardGameMode.BattleRoyale, "UwbModeTopBars/BattleRoyaleModeFightTopbar"),
             (ScoreCardGameMode.SpeedShooting, "UwbModeTopBars/SpeedShootingFightTopbar"),
         };
+
+        public static UwbModeTopBarHost Current { get; private set; }
 
         readonly List<ScoreCardTopBarBase> m_Bars = new List<ScoreCardTopBarBase>(8);
         string m_AppliedMode;
 
+        void OnDestroy()
+        {
+            if (Current == this)
+                Current = null;
+        }
+
+        /// <summary>比赛结束（含玩家全灭等提前结束）：所有模式顶栏停止倒计时。</summary>
+        public void NotifyMatchEnded()
+        {
+            for (int i = 0; i < m_Bars.Count; i++)
+            {
+                if (m_Bars[i] != null)
+                    m_Bars[i].OnMatchEnded();
+            }
+        }
+
+        /// <summary>回到赛前等待：所有模式顶栏的倒计时恢复默认。</summary>
+        public void NotifyReturnToPreMatch()
+        {
+            for (int i = 0; i < m_Bars.Count; i++)
+            {
+                if (m_Bars[i] != null)
+                    m_Bars[i].OnReturnToPreMatch();
+            }
+        }
+
         void Awake()
         {
+            Current = this;
             EnsureScoreRoot();
             EnsureModeBars();
             CollectBars();

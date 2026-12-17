@@ -66,6 +66,10 @@ namespace LetsPiu.UI.ScoreCardRuntime
         bool _nextBuffRed = true;
         readonly List<int> _red = new List<int>(16);
         readonly List<int> _blue = new List<int>(16);
+        // 大逃杀：全员同队（都在红队）。_red/_blue 只作内部对战分组，下发数据时合并成一队
+        readonly List<int> _allPlayers = new List<int>(48);
+
+        static bool BattleRoyale => ActiveModeType() == ScoreCardGameMode.BattleRoyale;
         int _redScore;
         int _blueScore;
         int _hitCursor;
@@ -396,6 +400,8 @@ namespace LetsPiu.UI.ScoreCardRuntime
         /// </summary>
         void TryDefenseAttack(bool victimIsRed, CancellationToken ct)
         {
+            if (BattleRoyale)
+                return;
             var list = victimIsRed ? _red : _blue;
             int victim = PickWeightedAlive(list);
             if (victim <= 0)
@@ -424,6 +430,8 @@ namespace LetsPiu.UI.ScoreCardRuntime
         // 夺取者随机取一方的存活玩家，红蓝 BUFF 交替出现
         void TryCaptureBuff()
         {
+            if (BattleRoyale)
+                return;
             var list = Random.value < 0.5f ? _red : _blue;
             int id = PickAlive(list);
             if (id <= 0)
@@ -681,7 +689,9 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 var v = _views[i];
                 if (v == null)
                     continue;
-                if (v.Team == 0)
+                // 大逃杀场上小人全是红队，内部对战分组按编号奇偶拆开
+                bool toBlue = BattleRoyale ? v.Id % 2 != 0 : v.Team == 0;
+                if (toBlue)
                     _blue.Add(v.Id);
                 else
                     _red.Add(v.Id);
@@ -720,6 +730,21 @@ namespace LetsPiu.UI.ScoreCardRuntime
             sb.Append("\"playStatus\":").Append(playStatus).Append(',');
             sb.Append("\"beginTime\":\"").Append(begin).Append("\",");
             sb.Append("\"matchDuration\":").Append(MatchDurationMin).Append(',');
+            if (BattleRoyale)
+            {
+                // 全员混战只有一个队伍：所有人都在 team1（红队），team2 为空
+                _allPlayers.Clear();
+                _allPlayers.AddRange(_red);
+                _allPlayers.AddRange(_blue);
+                _allPlayers.Sort();
+                sb.Append("\"team1\":{\"teamType\":0,\"name\":\"混战\",\"score\":").Append(_redScore + _blueScore)
+                  .Append(",\"resultStatus\":0,\"players\":[");
+                AppendPlayers(sb, _allPlayers, "0", aliveAll);
+                sb.Append("]},\"team2\":{\"teamType\":1,\"name\":\"蓝队\",\"score\":0")
+                  .Append(",\"resultStatus\":0,\"players\":[]}}}");
+                return sb.ToString();
+            }
+
             sb.Append("\"team1\":{\"teamType\":0,\"name\":\"红队\",\"score\":").Append(_redScore)
               .Append(",\"resultStatus\":0,\"players\":[");
             AppendPlayers(sb, _red, "0", aliveAll);

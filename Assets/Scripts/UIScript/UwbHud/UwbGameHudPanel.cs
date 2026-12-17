@@ -47,6 +47,7 @@ namespace LetsPiu.UI
 
         UwbHudRosterMode m_Mode = UwbHudRosterMode.Ten;
         bool m_UnifiedActive;
+        bool m_BattleRoyaleActive;
         bool m_AllianceActive;
         // 联盟对战每队上方留给「队伍 · 存活 N/M」小字的高度（画布单位），行与行之间同样拉开
         const float AllianceLabelBand = 4f;
@@ -618,12 +619,16 @@ namespace LetsPiu.UI
             int slots = UwbHudRosterModeUtil.SlotsPerTeam(m_Mode);
 
             string modeType = ScoreCardModeRegistry.Current.modeType;
-            bool unified = modeType == ScoreCardGameMode.Alliance || modeType == ScoreCardGameMode.SpeedShooting;
+            // 大逃杀全员在红队：不分红蓝左右，所有人一整排居中（最多 40 张）
+            bool battleRoyale = modeType == ScoreCardGameMode.BattleRoyale;
+            bool unified = modeType == ScoreCardGameMode.Alliance || modeType == ScoreCardGameMode.SpeedShooting
+                || battleRoyale;
             bool alliance = modeType == ScoreCardGameMode.Alliance;
-            if (unified != m_UnifiedActive || alliance != m_AllianceActive)
+            if (unified != m_UnifiedActive || alliance != m_AllianceActive || battleRoyale != m_BattleRoyaleActive)
             {
                 m_UnifiedActive = unified;
                 m_AllianceActive = alliance;
+                m_BattleRoyaleActive = battleRoyale;
                 ApplyAllianceBarHeight(alliance);
                 if (!unified)
                 {
@@ -638,7 +643,12 @@ namespace LetsPiu.UI
             if (unified)
             {
                 bool range = modeType == ScoreCardGameMode.SpeedShooting;
-                if (range)
+                if (battleRoyale)
+                {
+                    RefreshUnifiedCards(false, slots);
+                    m_AliveBadges.Hide();
+                }
+                else if (range)
                 {
                     RefreshUnifiedCards(true, slots);
                     m_AliveBadges.Hide();
@@ -688,14 +698,7 @@ namespace LetsPiu.UI
                     if (sc != null && sc.seqNo > 0)
                         key = sc.seqNo;
                 }
-                else
-                {
-                    int team = 0;
-                    if (sc != null && int.TryParse(sc.teamType, out int t))
-                        team = t;
-                    key = team * 1000 + hud.number;
-                }
-
+                // 非竞速（大逃杀）：全员同队，只按编号排
                 m_UnifiedEntries.Add(new UnifiedEntry { hud = hud, card = sc, sortKey = key });
             }
 
@@ -716,7 +719,8 @@ namespace LetsPiu.UI
 
             for (int i = 0; i < capacity; i++)
             {
-                UwbPlayerCardItem item = i < slots ? GetCard(redCards, i) : GetCard(blueCards, i - slots);
+                // 大逃杀全员红队：整排都用红队模板的卡片；竞速靶场仍是前半红队卡、后半蓝队卡
+                UwbPlayerCardItem item = !range || i < slots ? GetCard(redCards, i) : GetCard(blueCards, i - slots);
                 if (item == null)
                     continue;
                 if (i >= n)
@@ -740,11 +744,8 @@ namespace LetsPiu.UI
                     ApplyRangeCard(item, e.card);
                 else
                 {
-                    int team = 0;
-                    if (e.card != null && int.TryParse(e.card.teamType, out int t))
-                        team = t;
-                    Color c = LetsPiu.UI.ScoreCardCommon.AllianceTeamUtil.TeamColor(team);
-                    item.SetOverride(null, e.hud.IsDead ? 0.5f : 1f, c);
+                    // 全员红队：卡片本身就是红队样式，只处理阵亡变暗，不加队色条
+                    item.SetOverride(null, e.hud.IsDead ? 0.5f : 1f, null);
                 }
             }
         }
@@ -1050,8 +1051,11 @@ namespace LetsPiu.UI
 
             m_AllianceLayoutKey = -1;
             int slots = UwbHudRosterModeUtil.SlotsPerTeam(mode);
-            EnsureTeamCards(ref redCards, slots, true);
-            EnsureTeamCards(ref blueCards, slots, false);
+            // 大逃杀全员红队：红队模板的卡片排满 2*slots，蓝队卡片全部隐藏，卡片样式和红队一致
+            int redSlots = m_BattleRoyaleActive ? slots * 2 : slots;
+            int blueSlots = m_BattleRoyaleActive ? 0 : slots;
+            EnsureTeamCards(ref redCards, redSlots, true);
+            EnsureTeamCards(ref blueCards, blueSlots, false);
 
             int cols;
             int rows;
@@ -1090,8 +1094,8 @@ namespace LetsPiu.UI
             m_LayoutCardW = cardW;
             m_LayoutStep = step;
             m_LayoutRowStep = rowStep;
-            LayoutTeam(redCards, slots, cols, rows, m_RedOrigin, step * m_RedStepSign, cardW, cardH, rowStep, mode);
-            LayoutTeam(blueCards, slots, cols, rows, m_BlueOrigin, step * m_BlueStepSign, cardW, cardH, rowStep, mode);
+            LayoutTeam(redCards, redSlots, cols, rows, m_RedOrigin, step * m_RedStepSign, cardW, cardH, rowStep, mode);
+            LayoutTeam(blueCards, blueSlots, cols, rows, m_BlueOrigin, step * m_BlueStepSign, cardW, cardH, rowStep, mode);
 
             foreach (UwbPlayerTagItem tag in m_Tags.Values)
                 tag.ApplyRosterDensity(mode);

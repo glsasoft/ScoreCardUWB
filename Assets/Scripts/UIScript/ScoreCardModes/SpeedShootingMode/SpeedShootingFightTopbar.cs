@@ -100,6 +100,19 @@ namespace LetsPiu.UI.ScoreCardCommon
 
         static int ClampRemaining(int ms) => Mathf.Clamp(ms, 0, TotalMs);
 
+        // 比赛提前结束：挑战中的读秒停在当前值
+        public override void OnMatchEnded()
+        {
+            m_CountingDown = false;
+        }
+
+        // 回赛前等待：恢复默认的 90 秒，不走时
+        public override void OnReturnToPreMatch()
+        {
+            m_CountingDown = false;
+            RenderTime(TotalMs);
+        }
+
         void RenderTime(int remainingMs)
         {
             if (timeText == null) return;

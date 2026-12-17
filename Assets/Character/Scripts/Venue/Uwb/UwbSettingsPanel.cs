@@ -103,6 +103,7 @@ namespace LetsPiu.Character.Uwb
             ScoreCardGameMode.SuperCaptain,
             ScoreCardGameMode.Alliance,
             ScoreCardGameMode.Zombie,
+            ScoreCardGameMode.BattleRoyale,
             ScoreCardGameMode.Fire,
             ScoreCardGameMode.Defense,
             ScoreCardGameMode.SpeedShooting,
@@ -110,7 +111,7 @@ namespace LetsPiu.Character.Uwb
         readonly string[] _mockBattleModeLabels =
         {
             "荣耀积分", "歼灭", "超队长", "联盟",
-            "生化", "火力积分", "攻防积分", "竞速靶场",
+            "生化", "大逃杀", "火力积分", "攻防积分", "竞速靶场",
         };
         int _mockBattleModeIndex;
         string _mockAreaX = "18";
@@ -451,7 +452,8 @@ namespace LetsPiu.Character.Uwb
                         GUILayout.Label("切换后立刻按所选 modeType 重发 S1→赛前 / S4→比赛中。", _label);
                         SyncMockBattleModeIndexFromActive();
                         int nextMode = GUILayout.SelectionGrid(
-                            _mockBattleModeIndex, _mockBattleModeLabels, 4, _btn, GUILayout.Height(80));
+                            _mockBattleModeIndex, _mockBattleModeLabels, 4, _btn,
+                            GUILayout.Height(40 * ((_mockBattleModeLabels.Length + 3) / 4)));
                         if (nextMode != _mockBattleModeIndex)
                         {
                             _mockBattleModeIndex = nextMode;
