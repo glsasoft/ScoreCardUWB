@@ -307,17 +307,18 @@ namespace LetsPiu.UI.ScoreCardRuntime
 
         /// <summary>
         /// 选出回顾用的两个人：整场最后一次击杀；若整场没有击杀，用最后一次射击（命中）。
-        /// 两者都没有则不播。位置用封存的瞬间位姿，不依赖结束时人还在场上。
+        /// 两者都没有则不播。位置优先用本场投屏时封存的瞬间位姿；没有封存时再取场上当前位置。
+        /// recordedLocal 为真表示两人位置都是本场击杀或射击当时记下的。
         /// </summary>
-        public static bool TryPick(out int shooterId, out int victimId, out Vector3 shooterPos, out Vector3 victimPos, out string source)
+        public static bool TryPick(out int shooterId, out int victimId, out Vector3 shooterPos, out Vector3 victimPos, out string source, out bool recordedLocal)
         {
-            if (TryUse(s_Kill, out shooterId, out victimId, out shooterPos, out victimPos))
+            if (TryUse(s_Kill, out shooterId, out victimId, out shooterPos, out victimPos, out recordedLocal))
             {
                 source = "最后击杀";
                 return true;
             }
 
-            if (TryUse(s_Hit, out shooterId, out victimId, out shooterPos, out victimPos))
+            if (TryUse(s_Hit, out shooterId, out victimId, out shooterPos, out victimPos, out recordedLocal))
             {
                 source = "最后射击";
                 return true;
@@ -326,18 +327,36 @@ namespace LetsPiu.UI.ScoreCardRuntime
             shooterId = victimId = 0;
             shooterPos = victimPos = Vector3.zero;
             source = "无";
+            recordedLocal = false;
             return false;
         }
 
-        static bool TryUse(Clip r, out int shooterId, out int victimId, out Vector3 shooterPos, out Vector3 victimPos)
+        static bool TryUse(Clip r, out int shooterId, out int victimId, out Vector3 shooterPos, out Vector3 victimPos, out bool recordedLocal)
         {
             shooterId = r.shooterId;
             victimId = r.victimId;
             shooterPos = victimPos = Vector3.zero;
-            if (r.shooterId <= 0 || r.victimId <= 0 || !r.hasPos)
+            recordedLocal = false;
+            if (r.shooterId <= 0 || r.victimId <= 0)
                 return false;
-            shooterPos = r.shooterPos;
-            victimPos = r.victimPos;
+
+            bool shooterSealed = r.shooterTrack.Count > 0;
+            bool victimSealed = r.victimTrack.Count > 0;
+            if (shooterSealed)
+                shooterPos = r.shooterPos;
+            if (victimSealed)
+                victimPos = r.victimPos;
+
+            if (!shooterSealed || !victimSealed)
+            {
+                var sync = VenuePlayerSync.Current;
+                if (!shooterSealed && (sync == null || !sync.TryGetWorldPose(r.shooterId, out shooterPos, out _, out _)))
+                    return false;
+                if (!victimSealed && (sync == null || !sync.TryGetWorldPose(r.victimId, out victimPos, out _, out _)))
+                    return false;
+            }
+
+            recordedLocal = shooterSealed && victimSealed;
             return true;
         }
 
@@ -411,10 +430,10 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 yield break;
             if (!UwbOpeningCamera.TryGetCamera(out Transform vcam, out Camera cam))
                 yield break;
-            if (!UwbLastKillRecorder.TryPick(out int shooterId, out int victimId, out Vector3 sPos, out Vector3 vPos, out string source))
+            if (!UwbLastKillRecorder.TryPick(out int shooterId, out int victimId, out Vector3 sPos, out Vector3 vPos, out string source, out bool recordedLocal))
                 yield break;
 
-            Debug.Log($"[最后击杀回顾] 来源={source} 射击者={shooterId} 被击杀者={victimId}");
+            Debug.Log($"[最后击杀回顾] 来源={source} 射击者={shooterId} 被击杀者={victimId} 本场记录={recordedLocal}");
 
             s_Active = true;
             UwbOpeningCamera.StopAndSnapMatch();
@@ -435,15 +454,23 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 s_VcamAnimator.enabled = false;
             }
 
-            // 两人距离压到合适范围，方向沿用真实连线
+            // 本场投屏记下了两人当时的位置：按真实距离回放。没有这场记录时，仍压到 5～8 米。
             Vector3 flat = vPos - sPos;
             flat.y = 0f;
             if (flat.sqrMagnitude < 0.01f)
                 flat = Vector3.forward;
             Vector3 dir = flat.normalized;
-            float gap = Mathf.Clamp(flat.magnitude, MinGap, MaxGap);
             Vector3 s = sPos;
-            Vector3 v = s + dir * gap;
+            Vector3 v = vPos;
+            if (!recordedLocal)
+            {
+                float gap = Mathf.Clamp(flat.magnitude, MinGap, MaxGap);
+                v = s + dir * gap;
+            }
+            else if (flat.sqrMagnitude < 0.01f)
+            {
+                v = s + dir * MinGap;
+            }
             Vector3 right = Vector3.Cross(Vector3.up, dir);
             Quaternion shooterRot = Quaternion.LookRotation(dir, Vector3.up);
             Quaternion victimRot = Quaternion.LookRotation(-dir, Vector3.up);

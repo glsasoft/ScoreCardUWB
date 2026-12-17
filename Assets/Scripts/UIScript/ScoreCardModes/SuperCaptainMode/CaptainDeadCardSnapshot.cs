@@ -183,8 +183,8 @@ namespace LetsPiu.UI.ScoreCardCommon
             foreach (var g in FindObjectsByType<Graphic>(FindObjectsSortMode.None))
             {
                 if (!g.isActiveAndEnabled || IsCardPart(g.transform)) continue;
-                var cr = g.canvasRenderer;
-                if (cr.cull) continue;
+                // 连杀名字用的是世界空间 TextMeshPro，没有 CanvasRenderer；访问 canvasRenderer 会抛异常，截图中断后顶栏队长卡片就不会播裂开变灰。
+                if (!g.TryGetComponent(out CanvasRenderer cr) || cr.cull) continue;
                 cr.cull = true;
                 m_CulledGraphics.Add(cr);
             }

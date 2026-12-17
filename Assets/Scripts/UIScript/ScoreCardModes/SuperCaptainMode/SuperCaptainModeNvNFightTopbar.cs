@@ -423,7 +423,15 @@ namespace LetsPiu.UI.ScoreCardCommon
         static bool ApplyDeadEffectTextures(CaptainDeadCardSnapshot snapshot, GameObject deadEffect, GameObject cardBgEffect)
         {
             if (snapshot == null || deadEffect == null) return false;
-            snapshot.CaptureDeathSequenceNow(cardBgEffect);
+            try
+            {
+                snapshot.CaptureDeathSequenceNow(cardBgEffect);
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning("[SuperCaptainTopbar] 队长卡片截图失败，改走普通死亡外观: " + e.Message);
+                return false;
+            }
             if (snapshot.AliveShot == null || snapshot.DeadShot == null) return false;
             CaptainDeadEffectTextureSwapper.Attach(deadEffect).Apply(snapshot.AliveShot, snapshot.DeadShot, snapshot.CardRect);
             return true;
