@@ -128,15 +128,67 @@ namespace LetsPiu.UI.ScoreCardCommon
             m_Running = false;
         }
 
-        // 回赛前等待：时间条恢复满格、阵亡头像钉清空
+        // 默认时长：赛前还没有场次数据时，时间条按 8 分钟的整条显示
+        const int DefaultDurationSec = 8 * 60;
+
+        // 回赛前等待：时间条恢复 100%，阵亡头像钉清空
         public override void OnReturnToPreMatch()
         {
             base.OnReturnToPreMatch();
+            ShowPreMatchDefault();
+        }
+
+        // 赛前等待期间不让场次数据驱动时间条：重投已结束的比赛也只显示默认状态（时间条 100%、存活数全员存活、
+        // 时间显示总时长），不显示阵亡头像钉和最高击杀。
+        public override void ApplyMatchData(ScoreCardMatchData matchData)
+        {
+            if (matchData == null) return;
+            if (!UwbHudData.IsPreMatchWait)
+            {
+                base.ApplyMatchData(matchData);
+                return;
+            }
+
+            int duration = ScoreCardSurvivalUtil.ResolveMatchDurationSec(matchData);
+            var players = BattleRoyaleModeUtil.ResolvePlayers(matchData);
+            ResetToPreMatchDefault(duration, players.Count);
+        }
+
+        void ResetToPreMatchDefault(int durationSec, int playerCount)
+        {
             ClearPins();
             m_Running = false;
             m_FrozenElapsed = 0f;
             m_CombatStartMs = 0;
+            m_DurationSec = durationSec > 0 ? durationSec : DefaultDurationSec;
+            m_ShownRemain = -1;
+            if (timeText != null)
+                timeText.text = BattleRoyaleModeUtil.FormatSeconds(m_DurationSec);
+            if (aliveText != null)
+                aliveText.text = string.Format(aliveFormat, playerCount, playerCount);
+            if (topKillText != null)
+                topKillText.text = "—";
+            // 没有在走的比赛，进度 0：黄色剩余段铺满整条，游标在最右端
             UpdateTimeline();
+        }
+
+        // 冷启动后 S6-2 只切模式，不往 Hub 写场次。顶栏启用时如果还在等待页，直接铺默认满格，
+        // 避免预制体预览值（1600/4000、00:00、05:23）留在画面上。
+        void ShowPreMatchDefault()
+        {
+            int duration = 0;
+            int playerCount = 0;
+            var hub = LetsPiu.UI.ScoreCardRuntime.ScoreCardMatchDataHub.Current;
+            if (hub != null && hub.modeType == ModeType)
+            {
+                duration = ScoreCardSurvivalUtil.ResolveMatchDurationSec(hub);
+                playerCount = BattleRoyaleModeUtil.ResolvePlayers(hub).Count;
+            }
+            else if (UwbHudData.MatchDurationSeconds > 0f)
+            {
+                duration = Mathf.RoundToInt(UwbHudData.MatchDurationSeconds);
+            }
+            ResetToPreMatchDefault(duration, playerCount);
         }
 
         protected override void OnEnable()
@@ -144,6 +196,8 @@ namespace LetsPiu.UI.ScoreCardCommon
             base.OnEnable();
             EventManager.Instance.AddEvent(EventMsg.OnPageCanvasOrderChanged, OnCanvasOrderChanged);
             ApplyCanvasOrder();
+            if (UwbHudData.IsPreMatchWait)
+                ShowPreMatchDefault();
         }
 
         protected override void OnDisable()

@@ -67,6 +67,14 @@ namespace LetsPiu.UI.UIScript.GamesHallScripts.Common.Logic
                 UwbPreMatchWaitPanel.CloseIfOpen();
                 return;
             }
+
+            // 等待页上的回顾切屏只带了模式和名单，顶栏要按全员存活显示，时间条仍走赛前默认。
+            if (UwbHudData.IsPreMatchWait)
+            {
+                var match = cmd.ToMatchData();
+                if (match != null)
+                    ScoreCardMatchDataHub.Publish(match);
+            }
         }
     }
 }
