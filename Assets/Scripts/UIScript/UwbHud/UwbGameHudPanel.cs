@@ -638,6 +638,8 @@ namespace LetsPiu.UI
 
                 if (m_BaselineReady)
                     ApplyRosterLayout(m_Mode);
+                else if (!alliance)
+                    ApplyBattleRoyaleBarHeight(battleRoyale && m_Mode == UwbHudRosterMode.Forty);
             }
 
             if (unified)
@@ -744,7 +746,7 @@ namespace LetsPiu.UI
                     ApplyRangeCard(item, e.card);
                 else
                 {
-                    // 全员红队：卡片本身就是红队样式，只处理阵亡变暗，不加队色条
+                    // 全员红队：用积分模式同款红色圆角描边，不加底部色条
                     item.SetOverride(null, e.hud.IsDead ? 0.5f : 1f, null);
                 }
             }
@@ -757,6 +759,9 @@ namespace LetsPiu.UI
         // 联盟底栏背景向上加高，给两行大一点的卡片和队伍角标
         const float AllianceBarExtraUp = 44f;
         const float AllianceCardGap = 6f;
+        // 大逃杀 20/40 人档按底栏整宽排，卡片接近联盟 40 人档，不再挤在半宽里
+        const float BattleRoyaleUsableWidth = 1840f;
+        const float BattleRoyaleCardGap = 6f;
         float m_BarBaseHeight;
         const float AllianceMinCardWidth = 60f;
         int m_AllianceLayoutKey = -1;
@@ -767,6 +772,17 @@ namespace LetsPiu.UI
         /// </summary>
         // 联盟对战底栏背景（Bg + Frame）向上加高，离开联盟时还原
         void ApplyAllianceBarHeight(bool alliance)
+        {
+            ApplyBottomBarExtraHeight(alliance ? AllianceBarExtraUp : 0f);
+        }
+
+        // 大逃杀 40 人两行卡片要接近联盟尺寸，底栏同样加高
+        void ApplyBattleRoyaleBarHeight(bool tall)
+        {
+            ApplyBottomBarExtraHeight(tall ? AllianceBarExtraUp : 0f);
+        }
+
+        void ApplyBottomBarExtraHeight(float extra)
         {
             UwbPlayerCardItem card = GetCard(redCards, 0);
             Transform bar = card != null ? card.transform.parent : null;
@@ -780,8 +796,28 @@ namespace LetsPiu.UI
                 if (m_BarBaseHeight <= 0f)
                     m_BarBaseHeight = rt.sizeDelta.y;
                 Vector2 size = rt.sizeDelta;
-                size.y = m_BarBaseHeight + (alliance ? AllianceBarExtraUp : 0f);
+                size.y = m_BarBaseHeight + extra;
                 rt.sizeDelta = size;
+            }
+        }
+
+        // 20 人一排、40 人两排，都按底栏可用宽度均分；40 人档高度跟联盟两行卡片对齐
+        void ApplyBattleRoyaleCardSize(UwbHudRosterMode mode, ref float cardW, ref float cardH, ref float step, ref float rowStep)
+        {
+            if (mode == UwbHudRosterMode.Ten)
+                return;
+
+            // 大逃杀不分红蓝，20/40 人档都是每排 20 张
+            int cols = 20;
+            float gap = BattleRoyaleCardGap;
+            float cardVisW = (BattleRoyaleUsableWidth - (cols - 1) * gap) / cols;
+            cardW = cardVisW / m_BaseScale.x;
+            step = cardVisW + gap;
+            if (mode == UwbHudRosterMode.Forty)
+            {
+                float totalVisH = m_BaseCardH * m_BaseScale.y + AllianceExtraDown + AllianceBarExtraUp - AllianceLabelBand;
+                cardH = (totalVisH - gap) * 0.5f / m_BaseScale.y;
+                rowStep = cardH * m_BaseScale.y + gap;
             }
         }
 
@@ -1090,10 +1126,15 @@ namespace LetsPiu.UI
                 rowStep = cardH * m_BaseScale.y + gap + band;
             }
 
+            if (m_BattleRoyaleActive)
+                ApplyBattleRoyaleCardSize(mode, ref cardW, ref cardH, ref step, ref rowStep);
+
             m_LayoutRows = rows;
             m_LayoutCardW = cardW;
             m_LayoutStep = step;
             m_LayoutRowStep = rowStep;
+            if (!m_AllianceActive)
+                ApplyBattleRoyaleBarHeight(m_BattleRoyaleActive && mode == UwbHudRosterMode.Forty);
             LayoutTeam(redCards, redSlots, cols, rows, m_RedOrigin, step * m_RedStepSign, cardW, cardH, rowStep, mode);
             LayoutTeam(blueCards, blueSlots, cols, rows, m_BlueOrigin, step * m_BlueStepSign, cardW, cardH, rowStep, mode);
 

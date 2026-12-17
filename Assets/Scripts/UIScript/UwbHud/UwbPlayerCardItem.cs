@@ -370,10 +370,16 @@ namespace LetsPiu.UI
             }
         }
 
-        Image m_Accent;
+        Image m_BorderImage;
+        Sprite m_BorderSprite;
+        Color m_BorderColor = Color.white;
         bool m_Overridden;
 
-        /// <summary>非红蓝模式覆盖：statusText 非空时替换战绩行；accent 为队伍色条；必须在 Apply 之后调用。</summary>
+        static Sprite s_RedBorderSprite;
+        static Sprite s_BlueBorderSprite;
+        static Sprite s_TeamBorderSprite;
+
+        /// <summary>非红蓝模式覆盖：statusText 非空时替换战绩行；accent 为队伍色，用来给圆角描边上色。必须在 Apply 之后调用。</summary>
         public void SetOverride(string statusText, float alpha, Color? accent)
         {
             m_Overridden = true;
@@ -390,30 +396,9 @@ namespace LetsPiu.UI
                 }
             }
 
-            // 红/蓝预制体的描边是队色，联盟里会和真实队伍色冲突，用队伍色条代替
             BindChildren();
-            SetActive(Border, !accent.HasValue);
-
-            if (accent.HasValue)
-            {
-                if (m_Accent == null)
-                {
-                    var go = new GameObject("TeamAccent", typeof(RectTransform), typeof(Image));
-                    go.transform.SetParent(transform, false);
-                    var rt = (RectTransform)go.transform;
-                    rt.anchorMin = Vector2.zero;
-                    rt.anchorMax = new Vector2(1f, 0f);
-                    rt.pivot = new Vector2(0.5f, 0f);
-                    rt.sizeDelta = new Vector2(0f, 5f);
-                    m_Accent = go.GetComponent<Image>();
-                    m_Accent.raycastTarget = false;
-                }
-
-                m_Accent.color = accent.Value;
-                m_Accent.gameObject.SetActive(true);
-            }
-            else if (m_Accent != null)
-                m_Accent.gameObject.SetActive(false);
+            HideTeamAccent();
+            ApplyBorderTeamColor(accent);
         }
 
         public void ClearOverride()
@@ -422,9 +407,155 @@ namespace LetsPiu.UI
                 return;
             m_Overridden = false;
             m_HasState = false;
+            HideTeamAccent();
+            ApplyBorderTeamColor(null);
+        }
+
+        // 旧版联盟卡片会在底部生成队伍色条，清掉以免热更后还留着
+        void HideTeamAccent()
+        {
+            Transform accent = transform.Find("TeamAccent");
+            if (accent != null)
+                accent.gameObject.SetActive(false);
+        }
+
+        void ApplyBorderTeamColor(Color? teamColor)
+        {
+            CacheBorderImage();
             SetActive(Border, true);
-            if (m_Accent != null)
-                m_Accent.gameObject.SetActive(false);
+            if (m_BorderImage == null)
+                return;
+
+            if (!teamColor.HasValue)
+            {
+                if (m_BorderSprite != null)
+                    m_BorderImage.sprite = m_BorderSprite;
+                m_BorderImage.color = m_BorderColor;
+                return;
+            }
+
+            RememberBorderSprites();
+            Color color = teamColor.Value;
+            color.a = 1f;
+            // 红、蓝直接用积分模式那两张描边，和其他队色只换颜色
+            if (SameColor(color, LetsPiu.UI.ScoreCardCommon.AllianceTeamUtil.TeamColor(0)) && s_RedBorderSprite != null)
+            {
+                m_BorderImage.sprite = s_RedBorderSprite;
+                m_BorderImage.color = Color.white;
+                return;
+            }
+
+            if (SameColor(color, LetsPiu.UI.ScoreCardCommon.AllianceTeamUtil.TeamColor(1)) && s_BlueBorderSprite != null)
+            {
+                m_BorderImage.sprite = s_BlueBorderSprite;
+                m_BorderImage.color = Color.white;
+                return;
+            }
+
+            Sprite teamBorder = TeamBorderSprite(m_BorderSprite != null ? m_BorderSprite : m_BorderImage.sprite);
+            if (teamBorder != null)
+                m_BorderImage.sprite = teamBorder;
+            m_BorderImage.color = color;
+        }
+
+        void CacheBorderImage()
+        {
+            if (m_BorderImage != null)
+                return;
+            if (m_Rts[Border] == null)
+                return;
+            m_BorderImage = m_Rts[Border].GetComponent<Image>();
+            if (m_BorderImage == null)
+                return;
+            m_BorderSprite = m_BorderImage.sprite;
+            m_BorderColor = m_BorderImage.color;
+            RememberSprite(m_BorderSprite);
+        }
+
+        static void RememberBorderSprites()
+        {
+            if (s_RedBorderSprite != null && s_BlueBorderSprite != null)
+                return;
+            UwbPlayerCardItem[] cards = FindObjectsByType<UwbPlayerCardItem>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            for (int i = 0; i < cards.Length; i++)
+            {
+                if (cards[i] == null)
+                    continue;
+                Transform border = cards[i].transform.Find("Content/Border");
+                Image image = border != null ? border.GetComponent<Image>() : null;
+                if (image != null)
+                    RememberSprite(image.sprite);
+            }
+        }
+
+        static void RememberSprite(Sprite sprite)
+        {
+            if (sprite == null)
+                return;
+            if (sprite.name.IndexOf("blue", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                s_BlueBorderSprite = sprite;
+            else if (sprite.name.IndexOf("red", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                s_RedBorderSprite = sprite;
+        }
+
+        static bool SameColor(Color a, Color b)
+        {
+            return Mathf.Abs(a.r - b.r) < 0.02f
+                && Mathf.Abs(a.g - b.g) < 0.02f
+                && Mathf.Abs(a.b - b.b) < 0.02f;
+        }
+
+        // 红蓝描边切图本身带队色，绿紫黄要先收成明暗框，再乘队伍色
+        static Sprite TeamBorderSprite(Sprite source)
+        {
+            if (s_TeamBorderSprite != null)
+                return s_TeamBorderSprite;
+            if (source == null || source.texture == null)
+                return null;
+
+            Texture2D readable = CopyTexture(source.texture);
+            if (readable == null)
+                return null;
+
+            Color[] pixels = readable.GetPixels();
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                Color p = pixels[i];
+                float lum = p.r * 0.299f + p.g * 0.587f + p.b * 0.114f;
+                // 提亮后再乘队色，绿紫黄描边的亮度才接近积分模式红蓝描边
+                lum = Mathf.Clamp01(lum * 1.65f);
+                pixels[i] = new Color(lum, lum, lum, p.a);
+            }
+
+            readable.SetPixels(pixels);
+            readable.Apply(false, false);
+            readable.name = "hud_card_border_team";
+            readable.hideFlags = HideFlags.HideAndDontSave;
+
+            Rect rect = source.rect;
+            Vector2 pivot = new Vector2(
+                rect.width > 0f ? source.pivot.x / rect.width : 0.5f,
+                rect.height > 0f ? source.pivot.y / rect.height : 0.5f);
+            s_TeamBorderSprite = Sprite.Create(readable, rect, pivot, source.pixelsPerUnit, 0, SpriteMeshType.FullRect, source.border);
+            s_TeamBorderSprite.name = "hud_card_border_team";
+            s_TeamBorderSprite.hideFlags = HideFlags.HideAndDontSave;
+            return s_TeamBorderSprite;
+        }
+
+        static Texture2D CopyTexture(Texture source)
+        {
+            int width = source.width;
+            int height = source.height;
+            RenderTexture rt = RenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGB32);
+            UnityEngine.Graphics.Blit(source, rt);
+            RenderTexture prev = RenderTexture.active;
+            RenderTexture.active = rt;
+            var copy = new Texture2D(width, height, TextureFormat.RGBA32, false);
+            copy.ReadPixels(new Rect(0f, 0f, width, height), 0, 0);
+            copy.Apply(false, false);
+            RenderTexture.active = prev;
+            RenderTexture.ReleaseTemporary(rt);
+            return copy;
         }
 
         /// <summary>按 10/20/40 档切换卡片版式。w/h 是该档单张卡片尺寸（画布单位）。</summary>

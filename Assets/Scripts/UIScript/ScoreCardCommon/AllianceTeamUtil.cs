@@ -40,7 +40,7 @@ namespace LetsPiu.UI.ScoreCardCommon
             new UnityEngine.Color(0.97f, 0.8f, 0.2f),
         };
 
-        /// <summary>队伍色（底栏色条、3D 小人共用）：红、蓝、绿、紫、黄。</summary>
+        /// <summary>队伍色（底栏圆角描边、3D 小人共用）：红、蓝、绿、紫、黄。</summary>
         public static UnityEngine.Color TeamColor(int teamType) =>
             s_TeamColors[UnityEngine.Mathf.Clamp(teamType, 0, s_TeamColors.Length - 1)];
 
