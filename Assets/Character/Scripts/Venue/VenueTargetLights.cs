@@ -8,7 +8,7 @@ namespace LetsPiu.Character
     /// <summary>
     /// 按当前地图的配置摆放 22 个固定编号靶灯，赛前和比赛中都显示。
     /// 每个靶灯的作用和亮灭由服务器 TARGET_LIGHT_STATE 消息按短编号（shortCode）下发，
-    /// 短编号与固定编号的对应关系在配置里（设置页「靶灯」可改）。
+    /// 短编号与固定编号的对应关系在配置里（设置页「地图标定」可改）。
     /// 收到下发之前按模式用 VenueTargetLightConfig.DefaultRole 的默认分配。作用为 None 的靶灯隐藏。
     /// Mock 通过 ScoreCardTargetLightMock 发同格式的 MQTT 消息，走和真服一样的处理流程。
     /// </summary>

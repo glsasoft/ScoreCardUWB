@@ -77,6 +77,7 @@ namespace LetsPiu.Character
 
         void OnDestroy()
         {
+            StopSpawnPreview();
             if (Current == this)
                 Current = null;
         }
@@ -376,6 +377,10 @@ namespace LetsPiu.Character
         public float zoneFxScale = 4f;
 
         readonly float[] _rebornLastTime = { -100f, -100f };
+        GameObject _spawnPreview;
+        bool _spawnPreviewRed;
+        float _spawnPreviewYaw;
+        float _spawnPreviewAt = -100f;
 
         // 复活区平面特效：固定在复活区地板上，不跟随玩家；按复活者离哪个大炮近来选区，同区短时间内只播一次
         void PlayRebornAtRespawn(int actorId, int venueTeam)
@@ -397,19 +402,112 @@ namespace LetsPiu.Character
                 return;
             _rebornLastTime[idx] = Time.unscaledTime;
 
-            Transform skin = isRed ? redSkin : blueSkin;
-            Vector3 world = (skin != null ? skin.position : ResolveCannonWorld(isRed ? 1 : 0))
-                            + (isRed ? redZoneOffset : blueZoneOffset);
+            Vector3 world = RespawnWorld(isRed);
             GameObject prefab = ResolvePrefab("Buff/VFX_UWB_2.5DView_BUFF_Heling");
             if (prefab == null)
                 return;
-            Debug.Log($"[复活区特效] {(isRed ? "红" : "蓝")}队 世界坐标={world} 偏移={(isRed ? redZoneOffset : blueZoneOffset)} 缩放={zoneFxScale}");
+            Debug.Log($"[复活区特效] {(isRed ? "红" : "蓝")}队 世界坐标={world} 缩放={zoneFxScale}");
+            SpawnRespawnFx(prefab, world, isRed, false);
+        }
+
+        /// <summary>已标定就用出生点世界坐标，否则沿用大炮位置加默认偏移。</summary>
+        public Vector3 RespawnWorld(bool isRed)
+        {
+            VenueTargetLightLayout layout = VenueTargetLights.Current != null ? VenueTargetLights.Current.Layout : null;
+            Vector3 fallback = DefaultRespawnWorld(isRed);
+            if (layout == null || !layout.hasSpawnPoints)
+                return fallback;
+            return new Vector3(isRed ? layout.redSpawnX : layout.blueSpawnX, fallback.y, isRed ? layout.redSpawnZ : layout.blueSpawnZ);
+        }
+
+        /// <summary>复活特效在地平面上的旋转角。未标定出生点时为 0。角度收到 -180～180。</summary>
+        public float RespawnYaw(bool isRed)
+        {
+            VenueTargetLightLayout layout = VenueTargetLights.Current != null ? VenueTargetLights.Current.Layout : null;
+            if (layout == null || !layout.hasSpawnPoints)
+                return 0f;
+            return WrapSpawnYaw(isRed ? layout.redSpawnYaw : layout.blueSpawnYaw);
+        }
+
+        /// <summary>把角度收到 -180～180，避免连续微调后数字越积越大。</summary>
+        public static float WrapSpawnYaw(float yaw)
+        {
+            yaw %= 360f;
+            if (yaw > 180f)
+                yaw -= 360f;
+            else if (yaw < -180f)
+                yaw += 360f;
+            return yaw;
+        }
+
+        public Vector3 DefaultRespawnWorld(bool isRed)
+        {
+            GameObject cannon = GameObject.Find(isRed ? "Cannon_Red" : "Cannon_Blue");
+            Transform skin = cannon != null ? cannon.transform.Find("Cannon_Skin") : null;
+            Vector3 origin = skin != null ? skin.position : ResolveCannonWorld(isRed ? 1 : 0);
+            return origin + (isRed ? redZoneOffset : blueZoneOffset);
+        }
+
+        /// <summary>设置页调出生点时循环播放复活特效，挪位置后马上在新位置重播。</summary>
+        public void KeepSpawnPreview(bool isRed, Vector3 world)
+        {
+            Vector3 pos = world + Vector3.up * 0.1f;
+            float yaw = RespawnYaw(isRed);
+            if (_spawnPreview != null && _spawnPreviewRed == isRed
+                && Mathf.Abs(Mathf.DeltaAngle(_spawnPreviewYaw, yaw)) < 0.01f
+                && Time.unscaledTime - _spawnPreviewAt < FxLifetime)
+            {
+                _spawnPreview.transform.position = pos;
+                return;
+            }
+
+            StopSpawnPreview();
+            GameObject prefab = ResolvePrefab("Buff/VFX_UWB_2.5DView_BUFF_Heling");
+            if (prefab == null)
+                return;
+            _spawnPreviewRed = isRed;
+            _spawnPreviewYaw = yaw;
+            _spawnPreview = SpawnRespawnFx(prefab, world, isRed, true);
+            _spawnPreviewAt = Time.unscaledTime;
+        }
+
+        public void StopSpawnPreview()
+        {
+            if (_spawnPreview != null)
+                Destroy(_spawnPreview);
+            _spawnPreview = null;
+            _spawnPreviewAt = -100f;
+        }
+
+        GameObject SpawnRespawnFx(GameObject prefab, Vector3 world, bool isRed, bool preview)
+        {
             GameObject go = Instantiate(prefab);
-            go.name = prefab.name + "_Respawn";
-            go.transform.position = world + Vector3.up * 0.1f;
+            go.name = prefab.name + (preview ? "_RespawnPreview" : "_Respawn");
+            float yaw = RespawnYaw(isRed);
+            go.transform.SetPositionAndRotation(world + Vector3.up * 0.1f, Quaternion.Euler(0f, yaw, 0f));
             go.transform.localScale = Vector3.one * zoneFxScale;
             go.SetActive(true);
-            Destroy(go, FxLifetime);
+            // 正方形是贴地的水平面片，只转物体朝向时画面不会变，要把角度写进面片粒子。
+            ApplyRespawnParticleYaw(go, yaw);
+            if (!preview)
+                Destroy(go, FxLifetime);
+            return go;
+        }
+
+        static void ApplyRespawnParticleYaw(GameObject go, float yawDegrees)
+        {
+            float radians = yawDegrees * Mathf.Deg2Rad;
+            ParticleSystem[] systems = go.GetComponentsInChildren<ParticleSystem>(true);
+            for (int i = 0; i < systems.Length; i++)
+            {
+                ParticleSystemRenderer renderer = systems[i].GetComponent<ParticleSystemRenderer>();
+                if (renderer == null || renderer.renderMode != ParticleSystemRenderMode.HorizontalBillboard)
+                    continue;
+                ParticleSystem.MainModule main = systems[i].main;
+                main.startRotation = main.startRotation.constant + radians;
+                systems[i].Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                systems[i].Play(true);
+            }
         }
 
         readonly float[] _cannonLastFire = { -100f, -100f };

@@ -31,6 +31,17 @@ namespace LetsPiu.UI
 
         public static bool IsFlatActive => s_Applied;
 
+        /// <summary>赛前俯视地图用的相机，等待页把复活点标注投到这块画面上。</summary>
+        public static Camera MapCamera
+        {
+            get
+            {
+                if (s_Cam == null)
+                    Resolve();
+                return s_Cam;
+            }
+        }
+
         public static void ApplyFlatMapView()
         {
             UwbOpeningCamera.CancelKeepPose();

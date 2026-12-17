@@ -60,6 +60,15 @@ namespace LetsPiu.UI
         readonly GameObject[] _allianceLines = new GameObject[5];
         string _shownMode;
         int _shownTeamCount = -2;
+        RectTransform _redRespawn;
+        RectTransform _blueRespawn;
+        RectTransform _redZone;
+        RectTransform _blueZone;
+        Vector2 _redRespawnRest;
+        Vector2 _blueRespawnRest;
+        Vector2 _redZoneRest;
+        Vector2 _blueZoneRest;
+        bool _respawnRestCaptured;
 
         // Content 顶中锚点：标签在地图左右外侧，连线落到场内。
         static readonly Color AllianceLineColor = new Color(0f, 0f, 0f, 0.902f);
@@ -106,6 +115,7 @@ namespace LetsPiu.UI
             ResetStowVisual();
             ApplyVictoryCopy();
             ApplySpawnPointLabels();
+            PlaceRespawnMarkers();
             UwbGameHudPanel.ApplyPrematchTopChrome();
         }
 
@@ -133,6 +143,8 @@ namespace LetsPiu.UI
                 ApplyVictoryCopy();
                 ApplySpawnPointLabels();
             }
+
+            PlaceRespawnMarkers();
         }
 
         void OnDestroy()
@@ -724,6 +736,68 @@ namespace LetsPiu.UI
             tex.Apply();
             _white = Sprite.Create(tex, new Rect(0f, 0f, 4f, 4f), new Vector2(0.5f, 0.5f), 100f);
             return _white;
+        }
+
+        // 标签、连线和地面蒙版保持预制体里的相对位置，整体跟着复活特效的世界坐标走
+        void PlaceRespawnMarkers()
+        {
+            CaptureRespawnRest();
+            VenueCombatFxPlayer fx = VenueCombatFxPlayer.Current;
+            Camera mapCam = UwbPrematchMapCamera.MapCamera;
+            RectTransform content = transform.Find("Content") as RectTransform;
+            if (fx == null || mapCam == null || content == null)
+                return;
+
+            Canvas canvas = GetComponent<Canvas>();
+            Camera uiCam = canvas != null ? canvas.worldCamera : null;
+            PlaceRespawnSide(true, fx, mapCam, uiCam, content);
+            PlaceRespawnSide(false, fx, mapCam, uiCam, content);
+        }
+
+        void CaptureRespawnRest()
+        {
+            if (_respawnRestCaptured)
+                return;
+            _redRespawn = transform.Find("Content/RedRespawn") as RectTransform;
+            _blueRespawn = transform.Find("Content/BlueRespawn") as RectTransform;
+            _redZone = transform.Find("Content/RedZone") as RectTransform;
+            _blueZone = transform.Find("Content/BlueZone") as RectTransform;
+            if (_redRespawn != null)
+                _redRespawnRest = _redRespawn.anchoredPosition;
+            if (_blueRespawn != null)
+                _blueRespawnRest = _blueRespawn.anchoredPosition;
+            if (_redZone != null)
+                _redZoneRest = _redZone.anchoredPosition;
+            if (_blueZone != null)
+                _blueZoneRest = _blueZone.anchoredPosition;
+            _respawnRestCaptured = _redRespawn != null || _blueRespawn != null;
+        }
+
+        void PlaceRespawnSide(bool red, VenueCombatFxPlayer fx, Camera mapCam, Camera uiCam, RectTransform content)
+        {
+            if (!TryScreenDelta(mapCam, uiCam, content, fx.DefaultRespawnWorld(red), fx.RespawnWorld(red), out Vector2 delta))
+                return;
+            RectTransform label = red ? _redRespawn : _blueRespawn;
+            RectTransform zone = red ? _redZone : _blueZone;
+            if (label != null)
+                label.anchoredPosition = (red ? _redRespawnRest : _blueRespawnRest) + delta;
+            if (zone != null)
+                zone.anchoredPosition = (red ? _redZoneRest : _blueZoneRest) + delta;
+        }
+
+        static bool TryScreenDelta(Camera mapCam, Camera uiCam, RectTransform content, Vector3 from, Vector3 to, out Vector2 delta)
+        {
+            delta = Vector2.zero;
+            Vector3 screenFrom = mapCam.WorldToScreenPoint(from);
+            Vector3 screenTo = mapCam.WorldToScreenPoint(to);
+            if (screenFrom.z <= 0f || screenTo.z <= 0f)
+                return false;
+            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(content, screenFrom, uiCam, out Vector2 localFrom))
+                return false;
+            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(content, screenTo, uiCam, out Vector2 localTo))
+                return false;
+            delta = localTo - localFrom;
+            return true;
         }
 
         void EnsureSpawnPointLabels()

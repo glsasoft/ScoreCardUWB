@@ -8,7 +8,7 @@ namespace LetsPiu.Character.Uwb
 {
     /// <summary>
     /// UWB 设置面板。连点 2 次弹出。
-    /// 顶栏 Tab：0~3 数据源（点「应用」），4 仿真（点「开始」跑一次），5 系统设置。
+        /// 顶栏 Tab：0~3 数据源（点「应用」），4 仿真（点「开始」跑一次），5 系统设置，6 地图标定。
     /// </summary>
     [DisallowMultipleComponent]
     [DefaultExecutionOrder(200)]
@@ -126,7 +126,7 @@ namespace LetsPiu.Character.Uwb
         string _yawDegrees = "-90";
         readonly string[] _modeNames = { "LiveWs", "LiveMqtt", "LiveUdp", "Mock" };
         readonly string[] _modeLabels = { "真机WS", "真机MQTT", "真机UDP", "Mock" };
-        readonly string[] _tabLabels = { "真机WS", "真机MQTT", "真机UDP", "Mock", "仿真", "系统设置", "靶灯", "标签绑定" };
+        readonly string[] _tabLabels = { "真机WS", "真机MQTT", "真机UDP", "Mock", "仿真", "系统设置", "地图标定", "标签绑定" };
 
         bool IsSystemTab => _editTab == SystemTabIndex;
         bool IsTargetLightTab => _editTab == TargetLightTabIndex;
@@ -138,6 +138,13 @@ namespace LetsPiu.Character.Uwb
         string _tlShort = "";
         string _tlZ = "";
         string _tlStep = "0.5";
+        // -1 未选，0 蓝方出生点，1 红方出生点
+        int _spawnSel = -1;
+        string _spawnX = "";
+        string _spawnZ = "";
+        string _spawnStep = "0.5";
+        string _spawnYaw = "0";
+        string _spawnYawStep = "5";
         bool IsSimTab => _editTab == SimTabIndex;
 
         List<UwbRecordFileInfo> _simFiles = new List<UwbRecordFileInfo>();
@@ -357,7 +364,7 @@ namespace LetsPiu.Character.Uwb
             else if (IsTargetLightTab)
             {
                 GUI.Label(new Rect(x0, y, innerW, 28f),
-                    "靶灯位置：改动立即生效，点「保存到本机」后重启也保留（无需点应用）",
+                    "地图标定：靶灯和出生点改动立即生效，点「保存到本机」后重启也保留（无需点应用）",
                     _label);
             }
             else if (IsTagTab)
@@ -600,22 +607,45 @@ namespace LetsPiu.Character.Uwb
 #endif
         }
 
-        // 在靶灯页时把 21 个靶灯全部显示出来并让选中的那个闪烁；离开靶灯页恢复
+        // 在地图标定页时把靶灯全部显示出来并让选中的那个闪烁；选中出生点时在地图上循环播复活特效
         void SyncTargetLightPreview()
         {
             VenueTargetLights host = VenueTargetLights.Current;
-            if (host == null)
-                return;
             bool editing = _visible && IsTargetLightTab && _tlEdit != null;
-            host.ShowAll = editing;
-            int sel = editing && _tlSel >= 0 && _tlSel < _tlEdit.lights.Count ? _tlEdit.lights[_tlSel].no : 0;
-            if (host.SelectedNo != sel)
-                host.SelectedNo = sel;
+            if (host != null)
+            {
+                host.ShowAll = editing;
+                int sel = editing && _spawnSel < 0 && _tlSel >= 0 && _tlSel < _tlEdit.lights.Count ? _tlEdit.lights[_tlSel].no : 0;
+                if (host.SelectedNo != sel)
+                    host.SelectedNo = sel;
+            }
+
+            VenueCombatFxPlayer fx = VenueCombatFxPlayer.Current;
+            if (fx == null)
+                return;
+            if (editing && _spawnSel >= 0)
+                fx.KeepSpawnPreview(_spawnSel == 1, SpawnWorld(_spawnSel == 1));
+            else
+                fx.StopSpawnPreview();
+        }
+
+        Vector3 SpawnWorld(bool red)
+        {
+            if (_tlEdit != null && _tlEdit.hasSpawnPoints)
+            {
+                float y = VenueCombatFxPlayer.Current != null ? VenueCombatFxPlayer.Current.DefaultRespawnWorld(red).y : 0f;
+                return new Vector3(red ? _tlEdit.redSpawnX : _tlEdit.blueSpawnX, y, red ? _tlEdit.redSpawnZ : _tlEdit.blueSpawnZ);
+            }
+
+            return VenueCombatFxPlayer.Current != null
+                ? VenueCombatFxPlayer.Current.DefaultRespawnWorld(red)
+                : Vector3.zero;
         }
 
         void DrawTargetLightContent()
         {
             VenueTargetLights host = VenueTargetLights.Current;
+            GUILayout.Label("地图标定", _title);
             GUILayout.Label("靶灯位置与短编号映射（22 个固定编号）", _title);
             if (host == null || host.Layout == null)
             {
@@ -651,6 +681,7 @@ namespace LetsPiu.Character.Uwb
                 if (sel != _tlSel)
                 {
                     _tlSel = sel;
+                    _spawnSel = -1;
                     LoadTargetLightFields();
                 }
             }
@@ -699,21 +730,24 @@ namespace LetsPiu.Character.Uwb
                     host.ApplyLayout(_tlEdit.Clone());
             }
 
+            DrawSpawnPointEditor(host);
+
             GUILayout.Space(12);
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("保存到本机", _btn, GUILayout.Height(48)))
             {
                 _status = VenueTargetLightConfig.Save(_tlEdit.Clone())
-                    ? "靶灯位置已保存：" + VenueTargetLightConfig.PathFor(mapId)
-                    : "靶灯位置保存失败，见日志";
+                    ? "地图标定已保存：" + VenueTargetLightConfig.PathFor(mapId)
+                    : "地图标定保存失败，见日志";
             }
             if (GUILayout.Button("恢复代码出厂默认", _btn, GUILayout.Height(48)))
             {
                 VenueTargetLightConfig.DeleteSaved(mapId);
                 _tlEdit = VenueTargetLightConfig.BuiltIn(mapId);
+                _spawnSel = -1;
                 LoadTargetLightFields();
                 host.ApplyLayout(_tlEdit.Clone());
-                _status = "已删除本机保存的靶灯配置，恢复出厂默认";
+                _status = "已删除本机保存的地图标定，恢复出厂默认";
             }
             if (GUILayout.Button("复制 JSON", _btn, GUILayout.Height(48)))
             {
@@ -822,6 +856,160 @@ namespace LetsPiu.Character.Uwb
 
                 GUILayout.Label(b.uid + "　临时编号 " + b.playerId + "　" + age.ToString("0.0") + " 秒前", _label);
             }
+        }
+
+        void DrawSpawnPointEditor(VenueTargetLights host)
+        {
+            GUILayout.Space(14);
+            GUILayout.Label("红蓝方出生点", _title);
+            GUILayout.Label("出生或复活时，复活特效播在这里。点选一方后地图上会马上播放，再用方向键挪位置。", _label);
+
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button(_spawnSel == 1 ? "● 红方出生点" : "红方出生点", _btn, GUILayout.Height(44)))
+                SelectSpawn(true);
+            if (GUILayout.Button(_spawnSel == 0 ? "● 蓝方出生点" : "蓝方出生点", _btn, GUILayout.Height(44)))
+                SelectSpawn(false);
+            GUILayout.EndHorizontal();
+
+            if (_spawnSel < 0)
+                return;
+
+            bool red = _spawnSel == 1;
+            GUILayout.Label("选中：" + (red ? "红方出生点" : "蓝方出生点"), _title);
+            bool changed = false;
+            bool typed = false;
+            string nx = LabeledField("X", _spawnX);
+            string nz = LabeledField("Z", _spawnZ);
+            _spawnStep = LabeledField("微调步长（米）", _spawnStep);
+            if (nx != _spawnX || nz != _spawnZ)
+            {
+                _spawnX = nx;
+                _spawnZ = nz;
+                SetSpawnCoord(red, ParseFloat(_spawnX, red ? _tlEdit.redSpawnX : _tlEdit.blueSpawnX), ParseFloat(_spawnZ, red ? _tlEdit.redSpawnZ : _tlEdit.blueSpawnZ));
+                typed = true;
+            }
+
+            float step = Mathf.Max(0.01f, ParseFloat(_spawnStep, 0.5f));
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("← 左", _btn, GUILayout.Height(44))) { NudgeSpawn(red, step, 0f); changed = true; }
+            if (GUILayout.Button("→ 右", _btn, GUILayout.Height(44))) { NudgeSpawn(red, -step, 0f); changed = true; }
+            if (GUILayout.Button("↑ 上", _btn, GUILayout.Height(44))) { NudgeSpawn(red, 0f, -step); changed = true; }
+            if (GUILayout.Button("↓ 下", _btn, GUILayout.Height(44))) { NudgeSpawn(red, 0f, step); changed = true; }
+            GUILayout.EndHorizontal();
+
+            GUILayout.Label("复活特效是正方形，角度是它在地平面上绕竖直轴转的度数，增大为顺时针。", _label);
+            string nyaw = LabeledField("旋转角度（度）", _spawnYaw);
+            _spawnYawStep = LabeledField("角度步长（度）", _spawnYawStep);
+            if (nyaw != _spawnYaw)
+            {
+                _spawnYaw = nyaw;
+                SetSpawnYaw(red, ParseFloat(_spawnYaw, red ? _tlEdit.redSpawnYaw : _tlEdit.blueSpawnYaw));
+                typed = true;
+            }
+
+            float yawStep = Mathf.Max(0.1f, ParseFloat(_spawnYawStep, 5f));
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("↺ 逆时针", _btn, GUILayout.Height(44))) { NudgeSpawnYaw(red, -yawStep); changed = true; }
+            if (GUILayout.Button("↻ 顺时针", _btn, GUILayout.Height(44))) { NudgeSpawnYaw(red, yawStep); changed = true; }
+            GUILayout.EndHorizontal();
+
+            if (changed)
+                LoadSpawnFields();
+            if (changed || typed)
+            {
+                host.ApplyLayout(_tlEdit.Clone());
+                VenueCombatFxPlayer fx = VenueCombatFxPlayer.Current;
+                if (fx != null)
+                {
+                    fx.StopSpawnPreview();
+                    fx.KeepSpawnPreview(red, SpawnWorld(red));
+                }
+            }
+        }
+
+        void SelectSpawn(bool red)
+        {
+            EnsureSpawnCoords();
+            _spawnSel = red ? 1 : 0;
+            LoadSpawnFields();
+            VenueCombatFxPlayer fx = VenueCombatFxPlayer.Current;
+            if (fx != null)
+            {
+                fx.StopSpawnPreview();
+                fx.KeepSpawnPreview(red, SpawnWorld(red));
+            }
+        }
+
+        void EnsureSpawnCoords()
+        {
+            if (_tlEdit == null || _tlEdit.hasSpawnPoints)
+                return;
+            VenueCombatFxPlayer fx = VenueCombatFxPlayer.Current;
+            Vector3 red = fx != null ? fx.DefaultRespawnWorld(true) : Vector3.zero;
+            Vector3 blue = fx != null ? fx.DefaultRespawnWorld(false) : Vector3.zero;
+            _tlEdit.redSpawnX = red.x;
+            _tlEdit.redSpawnZ = red.z;
+            _tlEdit.blueSpawnX = blue.x;
+            _tlEdit.blueSpawnZ = blue.z;
+        }
+
+        void SetSpawnCoord(bool red, float x, float z)
+        {
+            EnsureSpawnCoords();
+            _tlEdit.hasSpawnPoints = true;
+            if (red)
+            {
+                _tlEdit.redSpawnX = x;
+                _tlEdit.redSpawnZ = z;
+            }
+            else
+            {
+                _tlEdit.blueSpawnX = x;
+                _tlEdit.blueSpawnZ = z;
+            }
+        }
+
+        void NudgeSpawn(bool red, float dx, float dz)
+        {
+            EnsureSpawnCoords();
+            if (red)
+                SetSpawnCoord(true, _tlEdit.redSpawnX + dx, _tlEdit.redSpawnZ + dz);
+            else
+                SetSpawnCoord(false, _tlEdit.blueSpawnX + dx, _tlEdit.blueSpawnZ + dz);
+        }
+
+        void SetSpawnYaw(bool red, float yaw)
+        {
+            EnsureSpawnCoords();
+            _tlEdit.hasSpawnPoints = true;
+            yaw = VenueCombatFxPlayer.WrapSpawnYaw(yaw);
+            if (red)
+                _tlEdit.redSpawnYaw = yaw;
+            else
+                _tlEdit.blueSpawnYaw = yaw;
+        }
+
+        void NudgeSpawnYaw(bool red, float delta)
+        {
+            EnsureSpawnCoords();
+            float yaw = red ? _tlEdit.redSpawnYaw : _tlEdit.blueSpawnYaw;
+            SetSpawnYaw(red, yaw + delta);
+        }
+
+        void LoadSpawnFields()
+        {
+            if (_tlEdit == null || _spawnSel < 0)
+                return;
+            EnsureSpawnCoords();
+            bool red = _spawnSel == 1;
+            _spawnX = (red ? _tlEdit.redSpawnX : _tlEdit.blueSpawnX).ToString("0.##", CultureInfo.InvariantCulture);
+            _spawnZ = (red ? _tlEdit.redSpawnZ : _tlEdit.blueSpawnZ).ToString("0.##", CultureInfo.InvariantCulture);
+            float yaw = VenueCombatFxPlayer.WrapSpawnYaw(red ? _tlEdit.redSpawnYaw : _tlEdit.blueSpawnYaw);
+            if (red)
+                _tlEdit.redSpawnYaw = yaw;
+            else
+                _tlEdit.blueSpawnYaw = yaw;
+            _spawnYaw = yaw.ToString("0.##", CultureInfo.InvariantCulture);
         }
 
         void LoadTargetLightFields()
@@ -1175,6 +1363,7 @@ namespace LetsPiu.Character.Uwb
                     {
                         _status = "";
                         _tlEdit = null;
+                        _spawnSel = -1;
                     }
                     else if (i == TagTabIndex)
                     {

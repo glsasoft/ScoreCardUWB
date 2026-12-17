@@ -40,10 +40,30 @@ namespace LetsPiu.Character
         /// <summary>地图标识，现在用 3D 场景名；以后按门店下发时换成门店 id。</summary>
         public string mapId;
         public List<VenueTargetLightEntry> lights = new List<VenueTargetLightEntry>();
+        /// <summary>已标定红蓝出生点。未标定时复活特效仍按大炮位置加默认偏移。</summary>
+        public bool hasSpawnPoints;
+        public float redSpawnX;
+        public float redSpawnZ;
+        /// <summary>红方复活特效在地平面上的旋转角，单位度，绕竖直轴。</summary>
+        public float redSpawnYaw;
+        public float blueSpawnX;
+        public float blueSpawnZ;
+        /// <summary>蓝方复活特效在地平面上的旋转角，单位度，绕竖直轴。</summary>
+        public float blueSpawnYaw;
 
         public VenueTargetLightLayout Clone()
         {
-            var copy = new VenueTargetLightLayout { mapId = mapId };
+            var copy = new VenueTargetLightLayout
+            {
+                mapId = mapId,
+                hasSpawnPoints = hasSpawnPoints,
+                redSpawnX = redSpawnX,
+                redSpawnZ = redSpawnZ,
+                redSpawnYaw = redSpawnYaw,
+                blueSpawnX = blueSpawnX,
+                blueSpawnZ = blueSpawnZ,
+                blueSpawnYaw = blueSpawnYaw,
+            };
             for (int i = 0; i < lights.Count; i++)
                 copy.lights.Add(new VenueTargetLightEntry { no = lights[i].no, shortCode = lights[i].shortCode, x = lights[i].x, z = lights[i].z });
             return copy;
