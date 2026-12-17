@@ -42,6 +42,8 @@ namespace LetsPiu.Common.Network.Model.ScoreCard
         {
             match.hasRangeData = true;
             match.rangeCurrentPlayerId = rangeData.currentPlayerId;
+            if (rangeData.turnLimitSeconds > 0)
+                match.rangeTurnLimitSeconds = rangeData.turnLimitSeconds;
 
             if (rangeData.players == null) return;
 
@@ -102,6 +104,7 @@ namespace LetsPiu.Common.Network.Model.ScoreCard
             }
 
             current.rangeCurrentPlayerId = previous.rangeCurrentPlayerId;
+            current.rangeTurnLimitSeconds = previous.rangeTurnLimitSeconds;
             current.hasRangeData = true;
 
             if (current.playerList == null) return;

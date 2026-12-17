@@ -11,7 +11,8 @@ namespace LetsPiu.UI.ScoreCardCommon
     /// </summary>
     public class SpeedShootingFightTopbar : ScoreCardTopBarBase
     {
-        const int TotalMs = 90 * 1000;
+        // 每位玩家的上场时长：随服务器下发的 turnLimitSeconds 更新，没收到之前按默认 90 秒
+        int m_TotalMs = ScoreCardMatchData.DefaultRangeTurnLimitSeconds * 1000;
 
         const int RangeStatusChallenging = 2;
         const int RangeStatusFinished = 3;
@@ -29,11 +30,13 @@ namespace LetsPiu.UI.ScoreCardCommon
             if (!m_CountingDown) return;
 
             long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            RenderTime(ClampRemaining((int)(TotalMs - (nowMs - m_ChallengeBeginTimeMs))));
+            RenderTime(ClampRemaining((int)(m_TotalMs - (nowMs - m_ChallengeBeginTimeMs))));
         }
 
         public override void ApplyMatchData(ScoreCardMatchData matchData)
         {
+            if (matchData != null)
+                m_TotalMs = matchData.RangeTurnLimitMs;
             var current = ResolveDisplayPlayer(matchData);
             if (current == null) return;
 
@@ -88,17 +91,17 @@ namespace LetsPiu.UI.ScoreCardCommon
                 case RangeStatusFinished:
                 case RangeStatusForfeited:
                     m_CountingDown = false;
-                    RenderTime(ClampRemaining((int)(TotalMs - (player.elapsedMs ?? 0))));
+                    RenderTime(ClampRemaining((int)(m_TotalMs - (player.elapsedMs ?? 0))));
                     break;
 
-                default: // 未上场：固定 90 秒，不开始计时
+                default: // 未上场：显示整段上场时长，不开始计时
                     m_CountingDown = false;
-                    RenderTime(TotalMs);
+                    RenderTime(m_TotalMs);
                     break;
             }
         }
 
-        static int ClampRemaining(int ms) => Mathf.Clamp(ms, 0, TotalMs);
+        int ClampRemaining(int ms) => Mathf.Clamp(ms, 0, m_TotalMs);
 
         // 比赛提前结束：挑战中的读秒停在当前值
         public override void OnMatchEnded()
@@ -106,11 +109,11 @@ namespace LetsPiu.UI.ScoreCardCommon
             m_CountingDown = false;
         }
 
-        // 回赛前等待：恢复默认的 90 秒，不走时
+        // 回赛前等待：显示整段上场时长，不走时
         public override void OnReturnToPreMatch()
         {
             m_CountingDown = false;
-            RenderTime(TotalMs);
+            RenderTime(m_TotalMs);
         }
 
         void RenderTime(int remainingMs)

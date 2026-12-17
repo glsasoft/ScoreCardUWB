@@ -54,6 +54,15 @@ namespace LetsPiu.Common.Network.Model.ScoreCard
         /// <summary>竞速靶场：本快照是否已合并过 rangeData，用于跨"仅 baseData"消息延续 range 字段。</summary>
         [JsonIgnore] public bool hasRangeData;
 
+        /// <summary>竞速靶场：每位玩家的上场时长（秒），来自 rangeData.turnLimitSeconds；服务器没下发时为 0。</summary>
+        [JsonIgnore] public int rangeTurnLimitSeconds;
+
+        public const int DefaultRangeTurnLimitSeconds = 90;
+
+        /// <summary>竞速靶场每位玩家的上场时长（毫秒）：服务器下发值，没有则按默认 90 秒。</summary>
+        public int RangeTurnLimitMs =>
+            (rangeTurnLimitSeconds > 0 ? rangeTurnLimitSeconds : DefaultRangeTurnLimitSeconds) * 1000;
+
         /// <summary>
         /// 竞速靶场顶部条要显示的玩家：有人出场时取 <see cref="rangeCurrentPlayerId"/>；
         /// 两人之间的空档（TURN_END 不带 currentPlayerId，归并后为 0）取开始时间最晚的已结束玩家，即刚结束的那位；
