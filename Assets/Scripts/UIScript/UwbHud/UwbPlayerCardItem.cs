@@ -7,7 +7,7 @@ namespace LetsPiu.UI
     /// <summary>
     /// 底部队员卡片：编号角标、头像、姓名、击杀/死亡。
     /// 10 人档沿用 PSD 横版卡片；20 人档改竖版（头像在上、编号压头像下缘、姓名居中、击杀/死亡在下）；
-    /// 40 人档只留姓名与战绩，头像作低对比度底纹，第三行显示复活倒计时。
+    /// 40 人档头像居中，显示姓名、战绩和复活倒计时。
     /// </summary>
     public class UwbPlayerCardItem : MonoBehaviour
     {
@@ -83,23 +83,19 @@ namespace LetsPiu.UI
 
         public int PlayerNumber => m_Number;
 
+        // UWB 的流光和加分按连杀档位变色，与玩家队色无关。
         const int ExtraScoreBlueMaxCombo = 4;
         const float ExtraScoreHoldSeconds = 1.5f;
         const float ExtraScoreEndSeconds = 0.95f;
         const int ExtraScoreOrderOffset = 60;
-        // 特效「COMBO 数字」文字块宽度占卡片宽度的比例
-        const float ExtraScoreFitWidth = 0.6f;
-        // 特效中心相对卡片中心上移的卡片高度比例
-        const float ExtraScoreLiftRatio = 0.35f;
-        // 特效中心相对卡片中心右移的卡片宽度比例
-        const float ExtraScoreShiftRightRatio = 0.2f;
 
         GameObject m_ExtraScoreVfx;
         Coroutine m_ExtraScoreRoutine;
 
-        // 流光预制体按 SCU 20v20 卡片（531×198）制作，宽高按当前卡片尺寸拉伸
+        // SCU 20v20 的底光和描边尺寸。冲击波网格直径 2，粒径 5，节点缩放约 31.8。
         const float StreakAuthoredWidth = 531f;
         const float StreakAuthoredHeight = 198f;
+        const float StreakRingDiameter = 318f;
         const int StreakOrderOffset = 20;
         const float StreakHoldSeconds = 2f;
         const float StreakFadeSeconds = 0.5f;
@@ -129,16 +125,41 @@ namespace LetsPiu.UI
 
             GameObject go = Instantiate(prefab, transform, false);
             m_StreakVfx = go;
-            foreach (Transform child in go.GetComponentsInChildren<Transform>(true))
-                child.gameObject.layer = gameObject.layer;
 
             UnityEngine.Rect card = Rect.rect;
             float sx = card.width > 1f ? card.width / StreakAuthoredWidth : 1f;
             float sy = card.height > 1f ? card.height / StreakAuthoredHeight : 1f;
+            float fit = Mathf.Min(sx, sy);
             Transform t = go.transform;
             t.localRotation = Quaternion.identity;
-            t.localScale = new Vector3(sx, sy, Mathf.Min(sx, sy));
-            t.localPosition = new Vector3(card.center.x, card.center.y, 0f);
+            t.localScale = Vector3.one * fit;
+            t.localPosition = card.center;
+
+            // 只有底光和描边需要贴满卡片，扫光、圆环和星点保持等比。
+            // 首场直接用 10 人模板时还没有走过布局绑定。
+            RectTransform avatar = avatarView != null ? avatarView.transform as RectTransform : null;
+            Vector3 center = avatar != null ? avatar.TransformPoint(avatar.rect.center) : t.position;
+            foreach (Transform child in go.GetComponentsInChildren<Transform>(true))
+            {
+                child.gameObject.layer = gameObject.layer;
+                switch (child.name)
+                {
+                    case "Glow":
+                    case "OutLine":
+                        child.localScale = Vector3.Scale(child.localScale, new Vector3(sx / fit, sy / fit, 1f));
+                        break;
+                    case "ShockWave":
+                        child.position = center;
+                        if (avatar != null)
+                            child.localScale *= avatar.rect.width * avatar.localScale.x / (StreakRingDiameter * fit);
+                        break;
+                    case "Lizi":
+                        child.position = center;
+                        var main = child.GetComponent<ParticleSystem>().main;
+                        main.scalingMode = ParticleSystemScalingMode.Hierarchy;
+                        break;
+                }
+            }
 
             ApplyVfxOrder(go, StreakOrderOffset);
             go.SetActive(true);
@@ -193,17 +214,28 @@ namespace LetsPiu.UI
             foreach (Transform child in go.GetComponentsInChildren<Transform>(true))
                 child.gameObject.layer = gameObject.layer;
 
-            string number = extraScore.ToString();
-            SetVfxNumber(t, "Canvas/Numerical", number);
-            SetVfxNumber(t, "Canvas_Eff/Numerical", number);
+            // 原动画将重影纵向放大到近两倍，小卡只保留主文字的弹入和淡出。
+            t.Find("Canvas_Eff").gameObject.SetActive(false);
+            t.Find("VFX").localScale *= 0.6f;
+            t.Find("Canvas/Numerical").GetComponent<TMP_Text>().text = extraScore.ToString();
+            if (comboCount <= ExtraScoreBlueMaxCombo)
+            {
+                // 蓝档原来的浅色字面缩小后会和白描边融在一起。
+                foreach (var text in t.Find("Canvas").GetComponentsInChildren<TMP_Text>())
+                    text.color = new Color(0.07f, 0.25f, 0.65f);
+            }
 
-            // 以文字块宽度为基准按卡片宽度缩放；粒子与文字同在一个缩放链下，比例保持美术原设计
-            var numerical = t.Find("Canvas/Numerical") as RectTransform;
-            float refWidth = numerical != null ? numerical.rect.width : 200f;
+            // 含描边的 COMBO 和两位数字约 250×65，视觉中心在原点左下。
             UnityEngine.Rect card = Rect.rect;
-            float fit = card.width > 1f ? card.width * ExtraScoreFitWidth / refWidth : t.localScale.x;
+            bool wide = m_Density == UwbHudRosterMode.Ten;
+            float width = card.width * (wide ? 0.6f : 0.76f);
+            float fit = Mathf.Min(width / 250f, card.height * 0.275f / 65f);
+            // 横卡避开右上编号，竖卡放在头像上，双排卡放在战绩下方。
+            float x = wide ? 0.36f : 0.5f;
+            float y = wide ? 0.87f : m_Density == UwbHudRosterMode.Twenty ? 0.8f : 0.19f;
             t.localScale = Vector3.one * fit;
-            t.localPosition = new Vector3(card.center.x + card.width * ExtraScoreShiftRightRatio, card.center.y + card.height * ExtraScoreLiftRatio, 0f);
+            t.localPosition = card.min + new Vector2(card.width * x, card.height * y)
+                + new Vector2(extraScore < 10 ? 40f : 20f, 22f) * fit;
 
             ApplyVfxOrder(go, ExtraScoreOrderOffset);
             go.SetActive(true);
@@ -239,13 +271,6 @@ namespace LetsPiu.UI
         {
             StopExtraScore();
             StopStreak();
-        }
-
-        static void SetVfxNumber(Transform root, string path, string number)
-        {
-            var text = root.Find(path)?.GetComponent<TMP_Text>();
-            if (text != null)
-                text.text = number;
         }
 
         static void PlayVfxState(GameObject go, string state)
@@ -356,7 +381,10 @@ namespace LetsPiu.UI
                 m_Revive = player.reviveSeconds;
                 if (contentGroup != null)
                     contentGroup.alpha = dead ? deadAlpha : 1f;
-                // 10 人档死亡后战绩行换成倒计时；20/40 人档姓名与战绩常驻，倒计时另占一行
+                // 10 人档倒计时替换战绩，20 人档另占一行，40 人档替换中间的头像。
+                bool forty = m_Density == UwbHudRosterMode.Forty;
+                if (forty)
+                    SetActive(Avatar, !dead);
                 if (statsRow != null)
                     statsRow.SetActive(!dead || m_Density != UwbHudRosterMode.Ten);
                 if (deadTipText != null)
@@ -364,7 +392,7 @@ namespace LetsPiu.UI
                     deadTipText.gameObject.SetActive(dead);
                     if (dead)
                         deadTipText.text = player.reviveSeconds > 0
-                            ? player.reviveSeconds + "s可复活"
+                            ? player.reviveSeconds + (forty ? "s\n可复活" : "s可复活")
                             : "待复活";
                 }
             }
@@ -387,6 +415,8 @@ namespace LetsPiu.UI
                 contentGroup.alpha = alpha;
             if (statusText != null)
             {
+                if (m_Density == UwbHudRosterMode.Forty)
+                    SetActive(Avatar, false);
                 if (statsRow != null)
                     statsRow.SetActive(false);
                 if (deadTipText != null)
@@ -573,15 +603,8 @@ namespace LetsPiu.UI
             SetActive(Badge, !forty);
             SetActive(Number, !forty);
 
-            if (avatarView != null)
-            {
-                avatarView.gameObject.SetActive(true);
-                var cg = avatarView.GetComponent<CanvasGroup>();
-                if (cg == null)
-                    cg = avatarView.gameObject.AddComponent<CanvasGroup>();
-                cg.alpha = forty ? 0.15f : 1f;
-                cg.blocksRaycasts = false;
-            }
+            // 头像跟随整卡的存活、死亡和空槽透明度。
+            SetActive(Avatar, true);
 
             if (mode == UwbHudRosterMode.Twenty)
                 LayoutTwenty(w, h);
@@ -735,27 +758,36 @@ namespace LetsPiu.UI
             Style(DeadTip, 11f, TextAlignmentOptions.Center);
         }
 
-        // 40 人档：姓名、击杀/死亡、倒计时三行；头像放大成低对比度底纹压在文字下面
+        // 40 人档：上方留给昵称，战绩分列两侧，避免白字压在原色头像上。
         void LayoutForty(float w, float h)
         {
             Place(Bg, 0f, 0f, w, h);
             Place(Border, 0f, 0f, w, h);
-
-            if (m_Rts[Avatar] != null)
-            {
-                float frame = s_Base[Avatar].size.x;
-                float scale = (h - 4f) / frame;
-                float size = frame * scale;
-                m_Rts[Avatar].localScale = Vector3.one * scale;
-                m_Rts[Avatar].anchoredPosition = new Vector2((w - size) * 0.5f, -2f);
-                m_Rts[Avatar].SetSiblingIndex(Border + 1);
-            }
-
-            Place(Name, 2f, 2f, w - 4f, 20f);
+            Place(Name, 2f, 1f, w - 4f, 20f);
             StyleSingleLineEllipsis(Name, 12f);
 
-            LayoutStatsRow(w, 17f, 15f, 9f, 12f);
-            Place(DeadTip, 2f, 33f, w - 4f, 14f);
+            const float NameHeight = 14f;
+            float centerY = (NameHeight + h - 2f) * 0.5f;
+            float size = Mathf.Min(h - NameHeight - 2f, w * 0.45f);
+            float side = (w - size) * 0.5f;
+            if (m_Rts[Avatar] != null)
+            {
+                m_Rts[Avatar].localScale = Vector3.one * (size / s_Base[Avatar].size.x);
+                m_Rts[Avatar].anchoredPosition = new Vector2(side, size * 0.5f - centerY);
+            }
+
+            SetText(KillLabel, "击");
+            SetText(DeathLabel, "死");
+            Place(KillLabel, 2f, centerY - 19f, side - 2f, 14f);
+            Place(DeathLabel, w - side, centerY - 19f, side - 2f, 14f);
+            Place(Kills, 2f, centerY - 9f, side - 2f, 16f);
+            Place(Deaths, w - side, centerY - 9f, side - 2f, 16f);
+            Style(KillLabel, 9f, TextAlignmentOptions.Center);
+            Style(DeathLabel, 9f, TextAlignmentOptions.Center);
+            Style(Kills, 12f, TextAlignmentOptions.Center);
+            Style(Deaths, 12f, TextAlignmentOptions.Center);
+
+            Place(DeadTip, 2f, NameHeight, w - 4f, h - NameHeight - 2f);
             Style(DeadTip, 10f, TextAlignmentOptions.Center);
         }
 

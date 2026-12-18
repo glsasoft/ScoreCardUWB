@@ -20,8 +20,8 @@ namespace LetsPiu.UI
         // 负值：把文字压进底栏背景框内（卡片上沿与背景框上沿之间约 21 个单位）
         const float Margin = -2f;
         const float LabelWidth = 520f;
-        // 联盟：角标底边离卡片上沿的距离（卡片上方已为角标留出一条空带）
-        const float AllianceMargin = 2f;
+        // 联盟：角标底边离卡片上沿的距离，和红蓝模式一样压进底栏边框内
+        const float AllianceMargin = Margin;
         const float LabelHeight = 18f;
 
         TMP_Text m_Red;
@@ -36,6 +36,8 @@ namespace LetsPiu.UI
             int mode,
             ScoreCardMatchData match)
         {
+            // 联盟的每队标签只在联盟布局里显示，切到其他模式必须收掉
+            HideTeamLabels();
             if (mode == 2)
             {
                 SetActive(m_Red, false);
@@ -149,6 +151,11 @@ namespace LetsPiu.UI
             SetActive(m_Red, false);
             SetActive(m_Blue, false);
             SetActive(m_Alliance, false);
+            HideTeamLabels();
+        }
+
+        void HideTeamLabels()
+        {
             for (int i = 0; i < m_Teams.Length; i++)
             {
                 if (m_Teams[i] != null)

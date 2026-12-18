@@ -161,7 +161,17 @@ namespace LetsPiu.UI.ScoreCardRuntime
                 _deaths[victim]++;
                 _kills[killer]++;
                 _teamScore[TeamOf(killer)] += 15;
+                // 开枪、击中、倒地的动画与音效都由 SHOOT 事件驱动，只推快照不会触发
+                Fire(ScoreCardMockMqtt.BuildEvent(
+                    ScoreCardSubCode.Shoot,
+                    ScoreCardScoreModeMock.BuildShoot(
+                        ScoreCardShootEventType.Kill, killer, victim, 0, _kills[killer], _deaths[victim])));
+                return;
             }
+
+            Fire(ScoreCardMockMqtt.BuildEvent(
+                ScoreCardSubCode.Shoot,
+                ScoreCardScoreModeMock.BuildShoot("HIT", killer, victim, _blood[victim])));
         }
 
         static int TeamOf(int id) => (id - 1) / PerTeam;

@@ -13,7 +13,7 @@ namespace LetsPiu.UI
         public GameObject cardExtraScoreBlue;
         public GameObject cardExtraScoreRed;
 
-        [Tooltip("底栏卡片连杀流光：按 SCU 20v20 卡片尺寸制作，运行时按卡片宽高拉伸")]
+        [Tooltip("底栏卡片连杀流光：1~4 连杀蓝色，5 连杀起红色。描边贴卡片，圆环跟随头像")]
         public GameObject cardStreakBlue;
         public GameObject cardStreakRed;
 

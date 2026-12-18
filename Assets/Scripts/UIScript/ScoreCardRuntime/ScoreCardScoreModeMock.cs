@@ -948,7 +948,7 @@ namespace LetsPiu.UI.ScoreCardRuntime
             return "{\"name\":\"P" + id + "\",\"vestId\":" + id + ",\"id\":" + id + "}";
         }
 
-        static string BuildShoot(
+        internal static string BuildShoot(
             string type,
             int shooterId,
             int victimId,
