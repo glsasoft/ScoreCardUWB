@@ -98,6 +98,8 @@ ShaderVariantCollection:
       - keywords: _ADDITIONAL_LIGHTS _ADDITIONAL_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
           _SHADOWS_SOFT
         passType: 13
+      - keywords: _ADDITIONAL_LIGHTS _MAIN_LIGHT_SHADOWS_CASCADE
+        passType: 13
   - first: {fileID: -6465566751694194690, guid: d60b8f608029b6d429577b2c013a4542,
       type: 3}
     second:
@@ -118,6 +120,8 @@ ShaderVariantCollection:
         passType: 13
       - keywords: _ADDITIONAL_LIGHTS _ADDITIONAL_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
           _SHADOWS_SOFT
+        passType: 13
+      - keywords: _ADDITIONAL_LIGHTS _MAIN_LIGHT_SHADOWS_CASCADE
         passType: 13
   - first: {fileID: 4800000, guid: 650dd9526735d5b46b79224bc6e94025, type: 3}
     second:
@@ -155,14 +159,37 @@ ShaderVariantCollection:
       variants:
       - keywords: _DISSOLVE _HOUDINI_VAT_SOFTBODY _MASKMAP_ON _NOISEMAP
         passType: 8
+      - keywords: _DISSOLVE _HOUDINI_VAT_SOFTBODY _MASKMAP_ON _NOISEMAP _VAT_HOUDINI
+        passType: 8
+      - keywords: _DISSOLVE _MASKMAP_ON _NOISEMAP _VAT_HOUDINI
+        passType: 8
       - keywords: _HOUDINI_VAT_SOFTBODY
         passType: 8
+      - keywords: _HOUDINI_VAT_SOFTBODY _VAT_HOUDINI
+        passType: 8
+      - keywords: _VAT_HOUDINI
+        passType: 8
       - keywords: _ADDITIONAL_LIGHTS _ALPHAPREMULTIPLY_ON _FX_LIGHT_MODE_UNLIT _HOUDINI_VAT_SOFTBODY
+        passType: 13
+      - keywords: _ADDITIONAL_LIGHTS _ALPHAPREMULTIPLY_ON _FX_LIGHT_MODE_UNLIT _HOUDINI_VAT_SOFTBODY
+          _VAT_HOUDINI
+        passType: 13
+      - keywords: _ADDITIONAL_LIGHTS _ALPHAPREMULTIPLY_ON _FX_LIGHT_MODE_UNLIT _VAT_HOUDINI
         passType: 13
       - keywords: _ADDITIONAL_LIGHTS _COLORMAPBLEND _DISSOLVE _FX_LIGHT_MODE_UNLIT
           _HOUDINI_VAT_SOFTBODY _MASKMAP_ON _NOISEMAP
         passType: 13
+      - keywords: _ADDITIONAL_LIGHTS _COLORMAPBLEND _DISSOLVE _FX_LIGHT_MODE_UNLIT
+          _HOUDINI_VAT_SOFTBODY _MASKMAP_ON _NOISEMAP _VAT_HOUDINI
+        passType: 13
+      - keywords: _ADDITIONAL_LIGHTS _COLORMAPBLEND _DISSOLVE _FX_LIGHT_MODE_UNLIT
+          _MASKMAP_ON _NOISEMAP _VAT_HOUDINI
+        passType: 13
       - keywords: _ADDITIONAL_LIGHTS _FX_LIGHT_MODE_UNLIT _HOUDINI_VAT_SOFTBODY
+        passType: 13
+      - keywords: _ADDITIONAL_LIGHTS _FX_LIGHT_MODE_UNLIT _HOUDINI_VAT_SOFTBODY _VAT_HOUDINI
+        passType: 13
+      - keywords: _ADDITIONAL_LIGHTS _FX_LIGHT_MODE_UNLIT _VAT_HOUDINI
         passType: 13
   - first: {fileID: -6465566751694194690, guid: 5a7885114423023499f26bc30faffb88,
       type: 3}
@@ -335,9 +362,13 @@ ShaderVariantCollection:
       - keywords: _ADDITIONAL_LIGHTS _ADDITIONAL_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
           _RIMEMISSIONENABLED_ON _SHADOWS_SOFT
         passType: 13
+      - keywords: _ADDITIONAL_LIGHTS _MAIN_LIGHT_SHADOWS_CASCADE _RIMEMISSIONENABLED_ON
+        passType: 13
   - first: {fileID: 4800000, guid: fee7443962ff48758fc3279a69891896, type: 3}
     second:
       variants:
+      - keywords: 
+        passType: 13
       - keywords: _AERIALFOG_ON
         passType: 13
       - keywords: _AERIALFOG_ON _ALPHATEST_ON
@@ -367,9 +398,16 @@ ShaderVariantCollection:
       - keywords: _ADDITIONAL_LIGHTS _ADDITIONAL_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
           _SHADOWS_SOFT _VAT_PARTICLE_PROGRESS_ON _VAT_POSITION_OFFSET
         passType: 13
+      - keywords: _ADDITIONAL_LIGHTS _MAIN_LIGHT_SHADOWS_CASCADE
+        passType: 13
+      - keywords: _ADDITIONAL_LIGHTS _MAIN_LIGHT_SHADOWS_CASCADE _VAT_PARTICLE_PROGRESS_ON
+          _VAT_POSITION_OFFSET
+        passType: 13
   - first: {fileID: 4800000, guid: ebfbe557ad0ae79429bfcc4e81c2f22f, type: 3}
     second:
       variants:
       - keywords: _ADDITIONAL_LIGHTS _ADDITIONAL_LIGHT_SHADOWS _AERIALFOG_ON _MAIN_LIGHT_SHADOWS_CASCADE
           _SHADOWS_SOFT
+        passType: 13
+      - keywords: _ADDITIONAL_LIGHTS _MAIN_LIGHT_SHADOWS_CASCADE
         passType: 13

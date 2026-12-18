@@ -334,9 +334,10 @@ powercfg /setacvalueindex SCHEME_CURRENT SUB_SLEEP 7bc4a2f9-d8fc-4469-b07b-33eb7
 powercfg /setdcvalueindex SCHEME_CURRENT SUB_SLEEP 7bc4a2f9-d8fc-4469-b07b-33eb785aaca0 0 | Out-Null
 powercfg /setactive SCHEME_CURRENT | Out-Null
 
-# 关闭屏保（当前用户；装机脚本还会写 .DEFAULT）
-reg add 'HKCU\Control Panel\Desktop' /v ScreenSaveActive /t REG_SZ /d 0 /f | Out-Null
-reg delete 'HKCU\Control Panel\Desktop' /v SCRNSAVE.EXE /f 2>$null | Out-Null
+# 关闭屏保。不要用 reg delete：值不存在时 reg 把错误写到 stderr，
+# ErrorActionPreference=Stop 会因此中断，界面只看到 #< CLIXML。
+New-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name ScreenSaveActive -Value '0' -PropertyType String -Force | Out-Null
+Remove-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name 'SCRNSAVE.EXE' -ErrorAction SilentlyContinue
 
 $dir = 'C:\ProgramData\ScoreCard'
 if (-not (Test-Path -LiteralPath $dir)) {{ New-Item -Path $dir -ItemType Directory -Force | Out-Null }}

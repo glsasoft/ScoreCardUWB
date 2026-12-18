@@ -1,9 +1,12 @@
 ﻿# 按《Windows 远程桌面配置指南》一次性做完，可重复执行。
 # 1. 开启远程桌面（3389，服务开机自启，放行防火墙）
+#    若系统自带 RDP 组件过旧、服务在跑但不监听 3389，用同目录 rdp-bin 里的
+#    Win10 22H2 专业版组件替换。替换后脚本结束时会重启，起来后才监听 3389。
 # 2. 用本脚本同目录的 OpenSSH-Win64-v9.5.0.0.msi 安装 sshd
 # 3. 给现有的本地 Administrator 设置密码，并让开机直接进入该账户桌面。不新建账户。
 # 4. RDP 断开后自动把会话 tscon 回本机控制台，避免卡在登录界面。
 # 双击同目录的 setup-rdp-ssh.bat 即可，bat 会申请管理员权限。
+# 新机器请整夹拷贝：本脚本、bat、OpenSSH msi、rdp-bin 缺一不可。
 
 $ErrorActionPreference = 'Stop'
 
@@ -13,6 +16,85 @@ $MsiName = 'OpenSSH-Win64-v9.5.0.0.msi'
 function Write-Step($msg) {
     Write-Host ''
     Write-Host $msg -ForegroundColor Cyan
+}
+
+function Install-RdpComponents {
+    $binDir = Join-Path $PSScriptRoot 'rdp-bin'
+    if (-not (Test-Path -LiteralPath $binDir)) {
+        Write-Host '未找到 rdp-bin，跳过 RDP 组件替换' -ForegroundColor Yellow
+        return $false
+    }
+    $files = @(
+        'termsrv.dll',
+        'rdpcorets.dll',
+        'rdpserverbase.dll',
+        'rdpbase.dll',
+        'umrdp.dll',
+        'rdpudd.dll',
+        'rdpcfgex.dll'
+    )
+    $need = @()
+    foreach ($f in $files) {
+        $src = Join-Path $binDir $f
+        if (-not (Test-Path -LiteralPath $src)) { throw "rdp-bin 缺少 $f" }
+        $dst = Join-Path $env:SystemRoot "System32\$f"
+        $srcHash = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash
+        $dstHash = $null
+        if (Test-Path -LiteralPath $dst) {
+            $dstHash = (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash
+        }
+        if ($srcHash -ne $dstHash) { $need += $f }
+    }
+    if ($need.Count -eq 0) {
+        Write-Host 'RDP 组件已与 rdp-bin 一致'
+        return $false
+    }
+    Write-Host ("RDP 组件与 22H2 不一致，将替换：{0}" -f ($need -join ', '))
+    foreach ($name in 'UmRdpService', 'TermService') {
+        $svc = Get-Service $name -ErrorAction SilentlyContinue
+        if ($svc -and $svc.Status -ne 'Stopped') {
+            Stop-Service $name -Force -ErrorAction SilentlyContinue
+        }
+    }
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Service TermService).Status -ne 'Stopped' -and (Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 400
+    }
+    if ((Get-Service TermService).Status -ne 'Stopped') {
+        $procId = (Get-CimInstance Win32_Service -Filter "Name='TermService'").ProcessId
+        if ($procId -gt 0) {
+            Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 1
+        }
+    }
+    $bak = 'C:\ProgramData\ScoreCard\rdp-dll-backup'
+    if (-not (Test-Path -LiteralPath $bak)) {
+        New-Item -ItemType Directory -Path $bak -Force | Out-Null
+    }
+    foreach ($f in $need) {
+        $src = Join-Path $binDir $f
+        $dst = Join-Path $env:SystemRoot "System32\$f"
+        if (Test-Path -LiteralPath $dst) {
+            Copy-Item -LiteralPath $dst -Destination (Join-Path $bak $f) -Force -ErrorAction SilentlyContinue
+            & takeown.exe /f $dst | Out-Null
+            & icacls.exe $dst /grant '*S-1-5-32-544:F' | Out-Null
+        }
+        try {
+            Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop
+            Write-Host "已替换 $f"
+        } catch {
+            $bakName = $f + '.bak_old'
+            $bakPath = Join-Path $env:SystemRoot "System32\$bakName"
+            if (Test-Path -LiteralPath $bakPath) {
+                Remove-Item -LiteralPath $bakPath -Force -ErrorAction SilentlyContinue
+            }
+            Rename-Item -LiteralPath $dst -NewName $bakName -Force
+            Copy-Item -LiteralPath $src -Destination $dst -Force
+            Move-Item -LiteralPath $bakPath -Destination (Join-Path $bak $bakName) -Force -ErrorAction SilentlyContinue
+            Write-Host "已替换 $f（原文件被占用，重启后加载新文件）"
+        }
+    }
+    return $true
 }
 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -32,7 +114,10 @@ if (Test-Path $policyKey) {
     Set-ItemProperty $policyKey -Name fDenyTSConnections -Value 0
 }
 Set-Service TermService -StartupType Automatic
-Start-Service TermService
+$rdpDllReplaced = Install-RdpComponents
+if (-not $rdpDllReplaced) {
+    Start-Service TermService
+}
 
 $rdpRules = @(Get-NetFirewallRule -Name 'RemoteDesktop*' -ErrorAction SilentlyContinue)
 if ($rdpRules.Count -gt 0) {
@@ -208,6 +293,14 @@ $taskXml = @"
 "@
 Register-ScheduledTask -TaskName $taskName -Xml $taskXml -Force | Out-Null
 Write-Host "已安装 $returnScript，并注册计划任务 $taskName（事件 24/40）"
+
+if ($rdpDllReplaced) {
+    Write-Host ''
+    Write-Host 'RDP 组件已换成 22H2 版本。15 秒后重启，起来后才会监听 3389。' -ForegroundColor Yellow
+    Write-Host 'SSH、自动登录、断开回桌面都已写好，重启后不用再运行本脚本。'
+    & shutdown.exe /r /t 15 /c "RDP components updated"
+    exit 0
+}
 
 Write-Step '检查结果'
 $listen3389 = $null
