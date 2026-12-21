@@ -39,6 +39,11 @@ namespace LetsPiu
     /// </summary>
     public class MqttConnector : SingletonComponent<MqttConnector>
     {
+        /// <summary>
+        /// Mock 期间为 true：真实 MQTT 入站直接丢弃。本地 Simulate 注入不受影响。
+        /// 退出 Mock 后恢复接收。
+        /// </summary>
+        public static bool IgnoreRealMessages;
         private class PingIndex
         {
             public int index;
@@ -300,10 +305,16 @@ namespace LetsPiu
 
             client.ApplicationMessageReceivedAsync += args =>
             {
+                if (IgnoreRealMessages)
+                    return Task.CompletedTask;
+
                 UniTask.Post(() =>
                 {
                     try
                     {
+                        if (IgnoreRealMessages)
+                            return;
+
                         var payloadArray = args.ApplicationMessage?.PayloadSegment.Array;
                         var str = Encoding.UTF8.GetString(GZipUtil.ZlibInflate(payloadArray));
                         //过滤掉频繁打印的消息

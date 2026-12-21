@@ -1,4 +1,5 @@
 using System.IO;
+using LetsPiu;
 using UnityEngine;
 
 namespace LetsPiu.Character.Uwb
@@ -736,8 +737,11 @@ namespace LetsPiu.Character.Uwb
                 UwbMockBattleHooks.TakeMatchPlayerCount = null;
             }
 
+            // 先挡住真实 MQTT，再开比分 Mock，避免开 Mock 的瞬间真服消息改名册
+            bool mock = sourceMode == UwbSourceMode.Mock;
+            SetIgnoreRealMqtt(mock);
             // 定位 Mock 与当前模式比分牌 Mock 绑定启停（ActiveModeType，默认积分）
-            ScoreCardBattleMockToggle.Apply(sourceMode == UwbSourceMode.Mock);
+            ScoreCardBattleMockToggle.Apply(mock);
 
             Debug.Log(
                 $"[UwbRuntime] started mode={sourceMode} record={(_recorder != null ? _recorder.FilePath : "off")} " +
@@ -1089,6 +1093,17 @@ namespace LetsPiu.Character.Uwb
             UwbMockBattleHooks.SetMockPlayerCount = null;
             UwbMockBattleHooks.TakeMatchPlayerCount = null;
             ScoreCardBattleMockToggle.Apply(false);
+            SetIgnoreRealMqtt(false);
+        }
+
+        static void SetIgnoreRealMqtt(bool ignore)
+        {
+            if (MqttConnector.IgnoreRealMessages == ignore)
+                return;
+            MqttConnector.IgnoreRealMessages = ignore;
+            Debug.Log(ignore
+                ? "[UwbRuntime] Mock 中，忽略真实 MQTT"
+                : "[UwbRuntime] 已退出 Mock，恢复接收真实 MQTT");
         }
 
         void OnRawFromTransport(string raw)
